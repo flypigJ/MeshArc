@@ -4,7 +4,7 @@
   "description": "Tailscale OHOS application entry module",
   "main": "",
   "author": "TailscaleOHOS contributors",
-  "license": "BSD-3-Clause",
+  "license": "SEE LICENSE IN ../LICENSE",
   "dependencies": {
     "@tailscale/common": "file:../common"
   }

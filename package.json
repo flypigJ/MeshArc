@@ -7,6 +7,6 @@
     "directoryLevel": "project"
   },
   "description": "Native HarmonyOS NEXT port of Tailscale",
-  "license": "BSD-3-Clause",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {}
 }

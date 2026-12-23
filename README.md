@@ -6,7 +6,7 @@ A native Tailscale community client for HarmonyOS NEXT.
 
 [![Latest release](https://img.shields.io/github/v/release/flypigJ/Tailscale-OHOS?label=Release&logo=github)](https://github.com/flypigJ/Tailscale-OHOS/releases/latest)
 [![AppGallery](https://img.shields.io/badge/AppGallery-Download-2563eb)](https://appgallery.huawei.com/app/detail?id=io.github.tailscaleohos)
-[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-blue.svg)](LICENSE)
 
 Connect your HarmonyOS device to your tailnet. Reach your computers and NAS, move files between devices, and open your remote media library.
 
@@ -42,7 +42,7 @@ Bug reports, documentation, device testing and focused pull requests are welcome
 
 ## License
 
-MeshArc is licensed under the [BSD 3-Clause License](LICENSE). Third-party components retain their original licenses and copyright notices; see [third-party notices](THIRD_PARTY_NOTICES.md).
+Original material solely owned by flypigJ is licensed under [MITNC-1.0](LICENSE). Other contributors’ existing [BSD-3-Clause](LICENSE-BSD-3-Clause) grants remain in effect. Third-party components retain their original licenses and copyright notices; see [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Credits
 
