@@ -3,7 +3,7 @@ import { connection } from '@kit.NetworkKit';
 import nativeBridge from 'libtailscale_ohos.so';
 import { AtomicFileStore } from './AtomicFileStore';
 
-interface PathRequest { requestId: number; createdMs: number; action: string; }
+interface PathRequest { requestId: number; createdMs: number; action: string; peerKey?: string; }
 interface PathReply { requestId: number; result: string; active: boolean; }
 interface PathEvent {
   seq: number; timestampMs: number; elapsedMs: number; networkEpoch: number;
@@ -22,6 +22,13 @@ interface PathTrace {
 interface PathEnvelope {
   schema: number; result: string; buildSource: string; core: string; go: string;
   exportedMs: number; trace: PathTrace;
+}
+
+export interface PathCaptureSummary {
+  deadlineMs: number;
+  probe: string;
+  latencyMs: number;
+  dropped: boolean;
 }
 
 const PATH_REQUEST: string = '/path-diagnostic-request.json';
@@ -55,7 +62,12 @@ export class PathDiagnosticService {
   private static hostSequence: number = 0;
   private static requestSequence: number = 0;
 
-  static async request(filesDir: string, action: string): Promise<string> {
+  private static validTarget(action: string, key?: string): boolean {
+    return key === undefined || (action === 'probe' && typeof key === 'string' && /^peer-[0-9a-f]{16}$/.test(key));
+  }
+
+  static async request(filesDir: string, action: string, peerKey?: string): Promise<string> {
+    if (!PathDiagnosticService.validTarget(action, peerKey)) return 'invalid_command';
     if (!ACTIONS.includes(action) || PathDiagnosticService.requesting) {
       return 'busy';
     }
@@ -63,7 +75,7 @@ export class PathDiagnosticService {
     const id: number = Math.max(Date.now(), PathDiagnosticService.requestSequence + 1);
     PathDiagnosticService.requestSequence = id;
     try {
-      const request: PathRequest = { requestId: id, createdMs: Date.now(), action: action };
+      const request: PathRequest = { requestId: id, createdMs: Date.now(), action: action, peerKey: peerKey };
       PathDiagnosticService.writeAtomic(filesDir + PATH_REQUEST, JSON.stringify(request));
       for (let attempt: number = 0; attempt < 80; attempt++) {
         await new Promise<void>((resolve: () => void) => setTimeout(resolve, 100));
@@ -94,7 +106,9 @@ export class PathDiagnosticService {
         const candidate: PathRequest = JSON.parse(text) as PathRequest;
         if (Number.isSafeInteger(candidate.requestId) && candidate.requestId > 0 &&
           Date.now() >= candidate.createdMs && Date.now() - candidate.createdMs <= 7000 &&
-          ACTIONS.includes(candidate.action)) { request = candidate; }
+          ACTIONS.includes(candidate.action) && PathDiagnosticService.validTarget(candidate.action, candidate.peerKey)) {
+          request = candidate;
+        }
       }
     } catch (_error) {}
     if (request === undefined && (PathDiagnosticService.captureUntilMs === 0 ||
@@ -112,7 +126,7 @@ export class PathDiagnosticService {
     let result: string = 'native_unavailable';
     let active: boolean = false;
     try {
-      const command: string = JSON.stringify({ action: action, seconds: 180 });
+      const command: string = JSON.stringify({ action: action, seconds: 180, peerKey: request?.peerKey });
       const nativeText: string = await nativeBridge.backendPathDiagnosticAsync(command);
       if (revision !== PathDiagnosticService.lifecycleRevision || PathDiagnosticService.closing) { return; }
       let safeText: string = PathDiagnosticService.sanitize(nativeText);
@@ -236,12 +250,62 @@ export class PathDiagnosticService {
 
   static exportSnapshot(filesDir: string): string {
     try {
- const text: string = PathDiagnosticService.sanitize(PathDiagnosticService.readLimited(filesDir + PATH_TRACE, MAX_TRACE_BYTES));
- const envelope: PathEnvelope = JSON.parse(text) as PathEnvelope;
- if (Date.now() - envelope.exportedMs > 24 * 60 * 60 * 1000 || envelope.exportedMs > Date.now() + 5000) { throw new Error('capture_expired'); }
- return text;
- }
-    catch (_error) { return '{"schema":1,"result":"unavailable","missing":["capture_not_available_or_invalid"]}'; }
+      const text: string = PathDiagnosticService.sanitize(
+        PathDiagnosticService.readLimited(filesDir + PATH_TRACE, MAX_TRACE_BYTES));
+      const envelope: PathEnvelope = JSON.parse(text) as PathEnvelope;
+      const age: number = Date.now() - envelope.exportedMs;
+      if (age > 24 * 60 * 60 * 1000 || age < -5000) throw new Error('capture_expired');
+      return text;
+    } catch (_error) {
+      return '{"schema":1,"result":"unavailable","missing":["capture_not_available_or_invalid"]}';
+    }
+  }
+
+  // Report only a complete probe within this capture. Do not present one
+  // device's RTT as the result for an automatic, multi-device probe.
+  static summary(filesDir: string): PathCaptureSummary {
+    const result: PathCaptureSummary = { deadlineMs: 0, probe: '', latencyMs: 0, dropped: false };
+    const trace: PathTrace | undefined =
+      (JSON.parse(PathDiagnosticService.exportSnapshot(filesDir)) as PathEnvelope).trace;
+    if (trace === undefined || trace.session.length === 0) return result;
+    if (trace.active && trace.deadlineMs > Date.now()) result.deadlineMs = trace.deadlineMs;
+    result.dropped = trace.overwritten > 0 || trace.rateDropped > 0 || trace.contentionDropped > 0 ||
+      trace.invalidDropped > 0 || trace.sampledOut > 0;
+    let targeted: boolean = false;
+    let pending: boolean = false;
+    let lastPath: string = '';
+    for (const event of trace.events) {
+      if (event.kind !== 'active_probe') continue;
+      const values: number[] = event.n ?? [];
+      if (event.result === 'start') {
+        targeted = values[0] === 1;
+        pending = true;
+        lastPath = '';
+        result.latencyMs = 0;
+        result.probe = 'pending';
+      } else if (pending && event.result === 'complete') {
+        pending = false;
+        if (values[0] === 0) {
+          result.probe = 'no_target';
+        } else if (!targeted) {
+          result.probe = 'complete';
+        } else {
+          result.probe = lastPath.length > 0 ? lastPath : 'no_reply';
+        }
+      } else if (pending && event.result === 'timeout') {
+        pending = false;
+        result.probe = 'timeout';
+      } else if (pending && event.result === 'error' && values.length === 0) {
+        pending = false;
+        result.probe = 'error';
+      } else if (pending && targeted && ['direct', 'peer_relay', 'derp'].includes(event.result) &&
+        values.length >= 2 && values[1] >= 0) {
+        lastPath = event.result;
+        result.latencyMs = values[1];
+      }
+    }
+    if (pending && result.deadlineMs === 0) result.probe = 'incomplete';
+    return result;
   }
 
   static resume(): void {

@@ -179,7 +179,7 @@ func TestManagedControllersRecoverAndResetRunningGates(t *testing.T) {
 	}()
 
 	var nilBackend *backendController
-	if got := nilBackend.startPathDiagnosticProbe(); got != "probe_started" {
+	if got := nilBackend.startPathDiagnosticProbe(""); got != "probe_started" {
 		t.Fatalf("startPathDiagnosticProbe() = %q, want probe_started", got)
 	}
 	gateCleared := false

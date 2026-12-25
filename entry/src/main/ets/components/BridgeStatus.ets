@@ -8,6 +8,7 @@ import { CrashDiagnosticService } from '../services/CrashDiagnosticService';
 import { TailnetDnsPreferences } from '../services/TailnetDnsPreferences';
 import { DnsSettings, DnsSettingsStore } from '../services/DnsSettings';
 import { PathDiagnosticService } from '../services/PathDiagnosticService';
+import { PathCapturePanel, PathTarget } from './PathCapturePanel';
 import { LatestTaskPool } from '../services/LatestTaskPool';
 import { StorageUsage, StorageUsageScanner } from '../services/StorageUsageScanner';
 import { BackgroundImageStore } from '../services/BackgroundImageStore';
@@ -298,7 +299,7 @@ export struct BridgeStatus {
   @State logoutStatus: string = '';
   @State diagnosticsUnlocked: boolean = false;
   @State diagnosticsExpanded: boolean = false;
-  @State diagnosticReportStatus: string = '';
+  @State diagnosticReportStatus: ResourceStr = '';
   @State diagnosticReportInProgress: boolean = false;
   @State standaloneDiagnosticsVisible: boolean = false;
   @State private signInPreviewVisible: boolean = false;
@@ -311,6 +312,7 @@ export struct BridgeStatus {
   @State crashCaptureEnabled: boolean = false;
   @State pathDiagnosticBusy: boolean = false;
   @State pathDiagnosticStatus: string = '';
+  @State private pathDiagnosticRevision: number = 0;
   @State diagnosticQuickTransferEnabled: boolean = true;
   @State diagnosticServiceMonitoringEnabled: boolean = true;
   @State diagnosticSecurityEnabled: boolean = true;
@@ -1765,7 +1767,7 @@ export struct BridgeStatus {
   }
 
   private openFeedbackEmail(): void {
-    this.generateDiagnosticReport(true);
+    this.generateDiagnosticReport('email');
   }
 
   private feedbackEmailFailed(requestGeneration: number, code: number): void {
@@ -3059,7 +3061,9 @@ export struct BridgeStatus {
   @State feedbackEmailStatus: string = '';
   private feedbackEmailGateway: FeedbackEmailGateway = new FeedbackEmailGateway();
 
-  private async generateDiagnosticReport(forEmail: boolean = false): Promise<void> {
+  private async generateDiagnosticReport(destination: 'share' | 'save' | 'email' = 'share',
+    refreshSnapshot: boolean = true): Promise<void> {
+    const forEmail: boolean = destination === 'email';
     if (this.diagnosticReportInProgress || !this.canUseStandaloneDiagnostics()) {
       return;
     }
@@ -3071,7 +3075,9 @@ export struct BridgeStatus {
       this.diagnosticReportStatus = context.resourceManager.getStringSync(
         $r('app.string.diagnostic_report_generating').id);
       this.recordDiagnosticEvent('diagnostic_report_requested', 'generate');
-      if (this.isConnected()) { await PathDiagnosticService.request(context.filesDir, 'snapshot'); }
+      if (refreshSnapshot && this.isConnected()) {
+        await PathDiagnosticService.request(context.filesDir, 'snapshot');
+      }
       if (!this.diagnosticReportRequestGuard.isCurrent(requestGeneration) ||
         !this.canUseStandaloneDiagnostics()) return;
       const input: DiagnosticReportInput = {
@@ -3133,7 +3139,7 @@ export struct BridgeStatus {
       if (!this.canUseStandaloneDiagnostics()) return;
       const sizeKb: number = Math.max(1, Math.ceil(result.size / 1024));
       this.diagnosticReportStatus = `${result.fileName} (${sizeKb} KB)`;
-      this.recordDiagnosticEvent('diagnostic_report_generated', 'share');
+      this.recordDiagnosticEvent('diagnostic_report_generated', destination);
       if (forEmail) {
         this.recordDiagnosticEvent('feedback_email_handoff', 'template');
         const subject: string = context.resourceManager.getStringSync(
@@ -3149,6 +3155,13 @@ export struct BridgeStatus {
         if (!this.diagnosticReportRequestGuard.isCurrent(requestGeneration)) return;
         if (this.feedbackEmailStatus !== 'failed') this.feedbackEmailStatus = 'opened';
         this.recordDiagnosticEvent('feedback_email_compose_requested', 'attachment');
+      } else if (destination === 'save') {
+        const canWrite = (): boolean => this.diagnosticReportRequestGuard.isCurrent(requestGeneration) &&
+          this.canUseStandaloneDiagnostics();
+        const saved: boolean = await this.accountDiagnosticsGateway.saveReport(context, result, canWrite);
+        if (!canWrite()) return;
+        this.diagnosticReportStatus = saved ? $r('app.string.diag_saved') : $r('app.string.diag_save_cancelled');
+        if (saved) this.recordDiagnosticEvent('diagnostic_report_saved', 'files');
       } else {
         await this.accountDiagnosticsGateway.shareReport(context, result);
         if (!this.diagnosticReportRequestGuard.isCurrent(requestGeneration)) return;
@@ -3161,7 +3174,7 @@ export struct BridgeStatus {
       const businessError = error as BusinessError;
       if (forEmail) this.feedbackEmailFailed(requestGeneration, businessError?.code ?? -1);
       this.recordDiagnosticEvent('diagnostic_report_failed', 'generate', businessError?.code ?? -1);
-      this.diagnosticReportStatus = 'Diagnostic report unavailable';
+      this.diagnosticReportStatus = $r('app.string.diagnostic_report_failed');
     } finally {
       if (this.diagnosticReportRequestGuard.isCurrent(requestGeneration)) {
         this.diagnosticReportInProgress = false;
@@ -8057,6 +8070,9 @@ export struct BridgeStatus {
       this.AccountDetailRow($r('app.string.tailscale_version_label'),
         this.tailscaleVersion, 'tailscale-version')
       Divider().color($r('sys.color.comp_divider'))
+      this.AccountDetailRow($r('app.string.standalone_diagnostics_title'), 'ZIP',
+        'about-open-diagnostics', () => this.openStandaloneDiagnostics())
+      Divider().color($r('sys.color.comp_divider'))
       this.AccountDetailRow($r('app.string.feedback_email_with_diagnostics'), FEEDBACK_EMAIL,
         'feedback-email', () => this.openFeedbackEmail())
       this.FeedbackEmailStatus()
@@ -8381,27 +8397,28 @@ export struct BridgeStatus {
     Column({ space: 8 }) {
       this.DiagnosticSectionHeader($r('app.string.diagnostic_report_title'),
         $r('app.string.diagnostic_report_description'))
-      if (this.diagnosticReportStatus.length > 0) {
-        this.DiagnosticStatus($r('app.string.diagnostic_report_title'),
-          this.diagnosticReportStatus, 'diagnostic-report-status')
-      }
-      this.StandardActionButton($r('app.string.diagnostic_report_action'),
-        'diagnostic-report-generate', true, !this.diagnosticReportInProgress,
-        () => this.generateDiagnosticReport(), this.diagnosticReportInProgress)
+      this.ReportActions()
     }
     .width('100%')
   }
 
 
-  private async pathDiagnosticAction(action: string): Promise<void> {
-    if (this.pathDiagnosticBusy || !this.canUseStandaloneDiagnostics()) return;
+  private async pathDiagnosticAction(action: string, target?: string, shareAfterStop: boolean = false): Promise<void> {
+    if (this.pathDiagnosticBusy || !this.canUseStandaloneDiagnostics() ||
+      (shareAfterStop && (action !== 'stop' || this.diagnosticReportInProgress))) return;
     const generation: number = this.pathDiagnosticRequestGuard.begin();
     this.pathDiagnosticBusy = true;
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
-      const result: string = await PathDiagnosticService.request(context.filesDir, action);
+      const result: string = await PathDiagnosticService.request(context.filesDir, action, target);
       if (this.pathDiagnosticRequestGuard.isCurrent(generation) && this.canUseStandaloneDiagnostics()) {
         this.pathDiagnosticStatus = action + ': ' + result;
+        this.pathDiagnosticRevision++;
+        if (shareAfterStop && result === 'ok') {
+          // The successful stop already persisted the final snapshot. Never
+          // replace it with a later session or a second failed snapshot.
+          await this.generateDiagnosticReport('share', false);
+        }
       }
     } catch (_error) {
       if (this.pathDiagnosticRequestGuard.isCurrent(generation) && this.canUseStandaloneDiagnostics()) {
@@ -8456,10 +8473,39 @@ export struct BridgeStatus {
   }
 
   @Builder
+  private ReportActions() {
+    Button($r('app.string.diagnostic_report_action'), { buttonStyle: ButtonStyleMode.NORMAL })
+      .id('diagnostic-report-generate')
+      .width('100%').height(48)
+      .enabled(!this.diagnosticReportInProgress && !this.pathDiagnosticBusy)
+      .onClick(() => this.generateDiagnosticReport())
+    Button($r('app.string.diag_report_save'), { buttonStyle: ButtonStyleMode.NORMAL })
+      .id('diagnostic-report-save')
+      .width('100%').height(48)
+      .enabled(!this.diagnosticReportInProgress && !this.pathDiagnosticBusy)
+      .onClick(() => this.generateDiagnosticReport('save'))
+    if (this.diagnosticReportStatus !== '') {
+      Text(this.diagnosticReportStatus).id('diagnostic-report-status').fontSize(14)
+        .fontColor($r('sys.color.font_secondary')).width('100%')
+    }
+  }
+
+  @Builder
   private StandaloneDiagnosticsContent() {
     Stack() {
       Scroll() {
         Column({ space: 12 }) {
+          Text($r('app.string.diag_report_help')).fontSize(14)
+            .fontColor($r('sys.color.font_secondary')).width('100%')
+          this.ReportActions()
+          Button($r('app.string.feedback_email_with_diagnostics'), { buttonStyle: ButtonStyleMode.TEXTUAL })
+            .id('standalone-feedback-email').width('100%').height(44)
+            .enabled(!this.diagnosticReportInProgress && !this.pathDiagnosticBusy)
+            .onClick(() => this.openFeedbackEmail())
+          this.FeedbackEmailStatus()
+          Divider().color($r('sys.color.comp_divider'))
+          this.PathDiagnosticPanel(true)
+          Divider().color($r('sys.color.comp_divider'))
           Text($r('app.string.standalone_diagnostics_description')).fontSize(14)
             .fontColor($r('sys.color.font_secondary')).width('100%')
           Text(this.crashCaptureEnabled ? $r('app.string.standalone_diagnostics_enabled') :
@@ -8469,39 +8515,31 @@ export struct BridgeStatus {
             () => this.setStandaloneCrashCapture(true))
           this.StandardActionButton($r('app.string.standalone_diagnostics_clear'), 'standalone-crash-clear',
             false, this.canUseStandaloneDiagnostics(), () => this.setStandaloneCrashCapture(false))
-          this.StandardActionButton($r('app.string.diagnostic_report_action'), 'standalone-diagnostic-export',
-            true, this.canUseStandaloneDiagnostics() && !this.diagnosticReportInProgress,
-            () => this.generateDiagnosticReport(), this.diagnosticReportInProgress)
-          this.StandardActionButton($r('app.string.feedback_email_with_diagnostics'), 'standalone-feedback-email',
-            false, this.canUseStandaloneDiagnostics() && !this.diagnosticReportInProgress,
-            () => this.openFeedbackEmail())
-          this.FeedbackEmailStatus()
-          if (this.diagnosticReportStatus.length > 0) {
-            Text(this.diagnosticReportStatus).fontSize(12).width('100%')
-          }
-          this.PathDiagnosticPanel()
         }.width('100%').padding(20)
       }.width('100%').height('100%')
       if (this.isSecurityCoverActive()) { this.SecurityCoverOverlay() }
     }.width('100%').height('100%')
   }
 
+  private pathTargets(): PathTarget[] {
+    return this.peers.filter((peer: PeerSummary) => peer.online && peer.addresses.length > 0)
+      .map((peer: PeerSummary): PathTarget => ({ key: peer.key, name: this.peerDisplayName(peer.name) }));
+  }
+
   @Builder
-  private PathDiagnosticPanel() {
-    Column({ space: 8 }) {
-      this.DiagnosticSectionHeader($r('app.string.path_diag_title'), $r('app.string.path_diag_description'))
-      this.StandardActionButton($r('app.string.path_diag_start'), 'path-diag-start', false,
-        this.isConnected() && !this.pathDiagnosticBusy, () => this.pathDiagnosticAction('start'))
-      this.StandardActionButton($r('app.string.path_diag_probe'), 'path-diag-probe', false,
-        this.isConnected() && !this.pathDiagnosticBusy, () => this.pathDiagnosticAction('probe'))
-      this.StandardActionButton($r('app.string.path_diag_stop'), 'path-diag-stop', false,
-        this.isConnected() && !this.pathDiagnosticBusy, () => this.pathDiagnosticAction('stop'))
-      this.StandardActionButton($r('app.string.path_diag_clear'), 'path-diag-clear', false,
-        this.isConnected() && !this.pathDiagnosticBusy, () => this.pathDiagnosticAction('clear'))
-      if (this.pathDiagnosticStatus.length > 0) {
-        this.DiagnosticStatus($r('app.string.path_diag_title'), this.pathDiagnosticStatus, 'path-diag-status')
-      }
-    }.width('100%')
+  private PathDiagnosticPanel(standalone: boolean = false) {
+    PathCapturePanel({
+      active: this.standaloneDiagnosticsVisible === standalone && this.activeNavigationId === 'settings',
+      connected: this.isConnected(),
+      busy: this.pathDiagnosticBusy,
+      reportBusy: this.diagnosticReportInProgress,
+      status: this.pathDiagnosticStatus,
+      revision: this.pathDiagnosticRevision,
+      targets: this.pathTargets(),
+      canRun: (): boolean => this.canUseStandaloneDiagnostics(),
+      request: (action: string, target?: string): void => { void this.pathDiagnosticAction(action, target); },
+      stopAndShare: (): void => { void this.pathDiagnosticAction('stop', undefined, true); }
+    })
   }
 
   @Builder

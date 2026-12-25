@@ -2,6 +2,42 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadEtsModules } from './helpers/ets-vm-loader.mjs';
 
+test('save writes one ZIP only to a chosen destination and closes its descriptor on failures', async () => {
+  for (const mode of ['saved', 'cancel', 'stale', 'locked', 'failed']) {
+    let opened = 0, closed = 0, copied = 0;
+    const ctx = {}, result = { fileName: 'report.zip', path: '/cache/report.zip' };
+    const sandbox = {
+      picker: {
+        DocumentSaveOptions: class {},
+        DocumentViewPicker: class {
+          constructor(context) { assert.equal(context, ctx); }
+          async save(options) {
+            assert.deepEqual([...options.newFileNames], ['report.zip']);
+            return mode === 'cancel' ? [] : ['file://chosen'];
+          }
+        }
+      },
+      fileIo: {
+        OpenMode: { WRITE_ONLY: 2 },
+        open: async uri => { assert.equal(uri, 'file://chosen'); opened++; return { fd: 10 }; },
+        copyFile: async (source, fd) => {
+          assert.equal(source, result.path); assert.equal(fd, 10);
+          copied++;
+          if (mode === 'failed') throw Error('disk full');
+        },
+        close: async file => { assert.equal(file.fd, 10); closed++; }
+      }
+    };
+    loadEtsModules(['services/DiagnosticReportService'], sandbox, { Service: 'DiagnosticReportService' });
+    const save = sandbox.Service.save(ctx, result, () => mode !== 'stale' && !(mode === 'locked' && opened));
+    if (mode === 'failed') await assert.rejects(save, /disk full/);
+    else assert.equal(await save, mode === 'saved');
+    assert.equal(opened, ['cancel', 'stale'].includes(mode) ? 0 : 1);
+    assert.equal(closed, opened);
+    assert.equal(copied, ['saved', 'failed'].includes(mode) ? 1 : 0);
+  }
+});
+
 function fixture() {
   const files = new Map(); let fd = 0; const descriptors = new Map(); const calls = [];
   const sandbox = { Date, Promise, setTimeout, connection: {}, nativeBridge: {
@@ -28,6 +64,54 @@ function envelope() {
         result: 'unknown_txid', family: 6, peer: 'c'.repeat(24), endpoint: 'd'.repeat(24), tx: 'e'.repeat(24), errno: 0, n: [3] }],
       missing: ['kernel_egress_not_observed'] } };
 }
+
+test('a selected peer is passed only to a probe and is never included in the exported trace', async () => {
+  const { service, files, calls } = fixture();
+  const target = 'peer-0123456789abcdef';
+  for (const [action, key] of [['start', target], ['probe', ''], ['probe', 'private.example.net']]) {
+    assert.equal(await service.request('/files', action, key), 'invalid_command');
+    assert.equal(files.size, 0);
+  }
+  const pending = service.request('/files', 'probe', target);
+  service.poll('/files', 1);
+  assert.equal(await pending, 'ok');
+  assert.deepEqual(calls, [{ action: 'probe', seconds: 180, peerKey: target }]);
+  assert.equal(files.get('/files/path-diagnostic-request.json'), '');
+  assert.doesNotMatch(service.exportSnapshot('/files'), /peerKey|0123456789abcdef/);
+  files.set('/files/path-diagnostic-request.json', JSON.stringify(
+    { requestId: 2, createdMs: Date.now(), action: 'probe', peerKey: 'not-a-target' }));
+  service.poll('/files', 1);
+  assert.equal(calls.length, 1);
+});
+
+test('a summary uses the most recent completed targeted attempt, never an older peer or a new target', () => {
+  const { service, files } = fixture();
+  const capture = envelope();
+  const event = (result, ...n) => ({ ...capture.trace.events[0], kind: 'active_probe', result, n });
+  function summary() {
+    files.set('/files/path-diagnostic-trace.json', JSON.stringify(capture));
+    return service.summary('/files');
+  }
+  capture.trace.events.push(event('start', 1), event('derp', 1, 84), event('direct', 2, 7));
+  assert.equal(summary().probe, 'pending');
+  capture.trace.events.push(event('complete', 1));
+  assert.equal(summary().probe, 'direct');
+  assert.equal(summary().latencyMs, 7);
+  assert.equal(summary().dropped, true);
+  capture.trace.events.push(event('start', 0), event('derp', 1, 145), event('complete', 3));
+  assert.equal(summary().probe, 'complete');
+  assert.equal(summary().latencyMs, 0);
+  capture.trace.events.push(event('start', 1), event('complete', 0));
+  assert.equal(summary().probe, 'no_target');
+  capture.trace.events.push(event('start', 1), event('error', 1, 0), event('complete', 1));
+  assert.equal(summary().probe, 'no_reply');
+  capture.trace.events.push(event('start', 1));
+  capture.trace.active = false;
+  assert.equal(summary().probe, 'incomplete');
+  assert.equal(summary().deadlineMs, 0);
+  capture.exportedMs -= 86401000;
+  assert.equal(summary().probe, '');
+});
 
 test('export allowlist drops extra fields and preserves error/drop/counter metadata', () => {
   const { service } = fixture(); const e=envelope();

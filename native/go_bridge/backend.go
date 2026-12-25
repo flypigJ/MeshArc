@@ -2598,6 +2598,36 @@ func (b *backendController) networkChanged(interfaceName string) string {
 	return "OK | network change | refreshed"
 }
 
+// Both live measurements and diagnostic captures use the same destination.
+func probeAddress(peer *ipnstate.PeerStatus) netip.Addr {
+	var first netip.Addr
+	for _, addr := range peer.TailscaleIPs {
+		if addr.Is4() {
+			return addr
+		}
+		if !first.IsValid() {
+			first = addr
+		}
+	}
+	return first
+}
+
+// A relay can change mid-probe. The displayed path, DERP region and RTT
+// must always describe a single response, even while UDP is warming up.
+func observedPeerPath(reply *ipnstate.PingResult) (path, region string, ms int) {
+	ms = max(0, int(math.Round(reply.LatencySeconds*1000)))
+	switch {
+	case reply.PeerRelay != "":
+		return "peerRelay", "", ms
+	case reply.Endpoint != "":
+		return "direct", "", ms
+	case reply.DERPRegionID != 0:
+		return "derp", reply.DERPRegionCode, ms
+	default:
+		return "unknown", "", ms
+	}
+}
+
 // peerConnectivity performs bounded path discovery against a UI-selected peer. The
 // UI passes only the stable hashed peer key and the result contains aggregate
 // reachability metrics, never the peer address, name, endpoint, or key.
@@ -2622,20 +2652,12 @@ func (b *backendController) peerConnectivity(peerKey string) string {
 	peerFound := false
 	peerOnline := false
 	for _, peer := range status.Peer {
-		if peerStableKey(peer.ID) != peerKey {
+		if peer == nil || peerStableKey(peer.ID) != peerKey {
 			continue
 		}
 		peerFound = true
 		peerOnline = peer.Online
-		for _, addr := range peer.TailscaleIPs {
-			if addr.Is4() {
-				target = addr
-				break
-			}
-			if !target.IsValid() {
-				target = addr
-			}
-		}
+		target = probeAddress(peer)
 		break
 	}
 	if !peerFound {
@@ -2657,8 +2679,6 @@ func (b *backendController) peerConnectivity(peerKey string) string {
 	// direct endpoints, peer relays, and DERP regions without guessing from RTT.
 	const attempts = 6
 	latencies := make([]int, 0, attempts)
-	pathType := "unknown"
-	relayRegion := ""
 	for attempt := 0; attempt < attempts; attempt++ {
 		if ctx.Err() != nil {
 			break
@@ -2668,20 +2688,11 @@ func (b *backendController) peerConnectivity(peerKey string) string {
 		pingResult, pingErr := client.Ping(pingCtx, target, tailcfg.PingDisco)
 		pingCancel()
 		if pingErr == nil && pingResult != nil && pingResult.Err == "" {
-			latencyMS := int(math.Round(pingResult.LatencySeconds * 1000))
-			latencies = append(latencies, max(0, latencyMS))
-			if pingResult.Endpoint != "" {
-				pathType = "direct"
-				relayRegion = ""
-				// A DERP response often arrives before UDP hole punching completes.
-				// Stop only once a direct endpoint has actually answered.
+			result.PathType, result.RelayRegion, result.LatencyMS = observedPeerPath(pingResult)
+			latencies = append(latencies, result.LatencyMS)
+			// The first DERP response can arrive before hole punching completes.
+			if result.PathType == "direct" {
 				break
-			} else if pathType != "direct" && pingResult.PeerRelay != "" {
-				pathType = "peerRelay"
-				relayRegion = ""
-			} else if pathType != "direct" && pathType != "peerRelay" && pingResult.DERPRegionID != 0 {
-				pathType = "derp"
-				relayRegion = pingResult.DERPRegionCode
 			}
 		}
 		if attempt+1 < attempts {
@@ -2713,11 +2724,6 @@ func (b *backendController) peerConnectivity(peerKey string) string {
 		totalLatencyMS += latencyMS
 	}
 	result.AvgLatencyMS = totalLatencyMS / result.Received
-	// Label the selected path with its most recent response, rather than
-	// averaging an initial DERP hop into the eventual direct-path latency.
-	result.LatencyMS = latencies[len(latencies)-1]
-	result.PathType = pathType
-	result.RelayRegion = relayRegion
 	return marshalPeerConnectivity(result)
 }
 

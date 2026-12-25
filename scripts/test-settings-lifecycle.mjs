@@ -60,7 +60,7 @@ test('path actions use an independent guard while a report snapshot is pending',
 
 function fixture() {
   const f = {
-    navigationLoads: [], securityLoads: [], pathLoads: [], zipLoads: [], shareLoads: [], mailLoads: [], mails: [],
+    navigationLoads: [], securityLoads: [], pathLoads: [], zipLoads: [], shareLoads: [], saveLoads: [], saves: [], mailLoads: [], mails: [],
     timers: new Map(), timerCallbacks: [], timerId: 0, scans: [], storageCancels: 0,
     appStorageWrites: [], events: [], shares: [], generated: [], pathRequests: [],
     authenticationRequests: 0, changelogShows: 0, toasts: [], crashEnableCalls: 0,
@@ -98,8 +98,8 @@ function fixture() {
     },
     clearInterval: id => f.timers.delete(id),
     $r: id => ({ id }),
-    PathDiagnosticService: { request: (dir, action) => {
-      f.pathRequests.push({ dir, action });
+    PathDiagnosticService: { request: (dir, action, target) => {
+      f.pathRequests.push({ dir, action, target });
       return take(f.pathLoads, Promise.resolve('ok'));
     } },
     CrashDiagnosticService: {
@@ -136,7 +136,7 @@ function fixture() {
     showToast: value => f.toasts.push(value),
     diagnosticReportRequestGuard: new sandbox.Guard(),
     pathDiagnosticRequestGuard: new sandbox.Guard(),
-    diagnosticReportInProgress: false, pathDiagnosticBusy: false,
+    diagnosticReportInProgress: false, pathDiagnosticBusy: false, pathDiagnosticRevision: 0,
     feedbackEmailStatus: '',
     feedbackEmailGateway: { open: (ctx, result, recipient, subject, body, failure) => {
       f.mails.push({ctx, result, recipient, subject, body, failure});
@@ -159,6 +159,10 @@ function fixture() {
       generateReport: (ctx, input) => {
         f.generated.push({ ctx, input });
         return take(f.zipLoads, Promise.resolve({ size: 2048, fileName: 'diagnostic.zip', path: '/cache/diagnostic.zip' }));
+      },
+      saveReport: (ctx, result, canWrite) => {
+        f.saves.push({ ctx, result, canWrite });
+        return take(f.saveLoads, Promise.resolve(true));
       },
       shareReport: (ctx, result) => {
         f.shares.push({ ctx, result });
@@ -287,10 +291,58 @@ for (const failure of ['context', 'resource', 'path-sync', 'path-reject', 'zip',
     if (failure === 'share') f.shareLoads.push(Error('share failure'));
     await assert.doesNotReject(f.c.generateDiagnosticReport());
     assert.equal(f.c.diagnosticReportInProgress, false);
-    assert.equal(f.c.diagnosticReportStatus, 'Diagnostic report unavailable');
+    assert.equal(f.c.diagnosticReportStatus.id, 'app.string.diagnostic_report_failed');
     if (failure !== 'share') assert.equal(f.shares.length, 0);
   });
 }
+test('file save uses the picker only and distinguishes cancellation from success', async () => {
+  for (const saved of [true, false]) {
+    const f = fixture();
+    f.saveLoads.push(Promise.resolve(saved));
+    await f.c.generateDiagnosticReport('save');
+    assert.equal(f.saves.length, 1);
+    assert.equal(f.mails.length + f.shares.length, 0);
+    assert.equal(f.c.diagnosticReportStatus.id, saved ? 'app.string.diag_saved' : 'app.string.diag_save_cancelled');
+    assert.equal(f.events.some(event => event[0] === 'diagnostic_report_saved'), saved);
+  }
+});
+
+test('closing the sheet or locking while the picker is open prevents writing', async () => {
+  for (const state of ['closed', 'locked', 'background']) {
+    const f = fixture(), pick = deferred();
+    f.saveLoads.push(pick.promise);
+    const work = f.c.generateDiagnosticReport('save');
+    await flush();
+    assert.equal(f.saves[0].canWrite(), true);
+    if (state === 'closed') f.c.closeStandaloneDiagnostics();
+    else if (state === 'background') f.c.remoteStreamAppInForeground = false;
+    else f.c.appLockRequired = true;
+    assert.equal(f.saves[0].canWrite(), false);
+    pick.resolve(false);
+    await work;
+    assert.equal(f.c.diagnosticReportInProgress, false);
+    assert.equal(f.events.some(event => event[0] === 'diagnostic_report_saved'), false);
+  }
+});
+
+test('target selection reaches the probe and a successful stop shares that snapshot only', async () => {
+  const f = fixture(), key = 'peer-0123456789abcdef';
+  await f.c.pathDiagnosticAction('probe', key);
+  assert.equal(f.pathRequests[0].target, key);
+  await f.c.pathDiagnosticAction('stop', undefined, true);
+  assert.deepEqual(f.pathRequests.map(x => x.action), ['probe', 'stop']);
+  assert.equal(f.generated.length, 1);
+  assert.equal(f.shares.length, 1);
+  assert.equal(f.c.pathDiagnosticRevision, 2);
+});
+
+test('failed stop cannot share a stale capture', async () => {
+  const f = fixture();
+  f.pathLoads.push(Promise.resolve('unavailable'));
+  await f.c.pathDiagnosticAction('stop', undefined, true);
+  assert.equal(f.generated.length + f.shares.length, 0);
+});
+
 const changeState = (f, state) => {
   if (state === 'destroyed') f.destroy();
   if (state === 'locked') f.c.appLockRequired = true;
@@ -458,7 +510,7 @@ test('a cleared old ZIP cannot share or clear the busy state of a replacement ex
 
 
 test('feedback builds the same redacted report and opens one draft, never marking it sent', async () => {
-  const f = fixture(); await f.c.generateDiagnosticReport(true);
+  const f = fixture(); await f.c.generateDiagnosticReport('email');
   assert.equal(f.generated.length, 1); assert.equal(f.mails.length, 1); assert.equal(f.shares.length, 0);
   assert.equal(f.mails[0].recipient, 'feedback@example.test'); assert.equal(f.c.feedbackEmailStatus, 'opened');
   assert.equal(f.events.some(e => /sent/.test(e[0])), false);
@@ -467,7 +519,7 @@ test('feedback builds the same redacted report and opens one draft, never markin
 
 test('repeated feedback and ordinary export share one busy guard', async () => {
   const f = fixture(), gate = deferred(); f.zipLoads.push(gate.promise);
-  const pending = f.c.generateDiagnosticReport(true); await flush();
+  const pending = f.c.generateDiagnosticReport('email'); await flush();
   f.c.openFeedbackEmail(); await f.c.generateDiagnosticReport();
   assert.equal(f.generated.length, 1);
   gate.resolve({size:12,path:'/cache/report.zip',fileName:'report.zip'}); await pending;
@@ -476,7 +528,7 @@ test('repeated feedback and ordinary export share one busy guard', async () => {
 
 for (const state of ['destroyed', 'locked', 'background', 'closed']) test('email cannot launch after ZIP completes while ' + state, async () => {
   const f = fixture(), gate = deferred(); f.zipLoads.push(gate.promise);
-  const pending = f.c.generateDiagnosticReport(true); await flush(); changeState(f, state);
+  const pending = f.c.generateDiagnosticReport('email'); await flush(); changeState(f, state);
   gate.resolve({size:12,path:'/cache/report.zip',fileName:'report.zip'}); await pending;
   assert.equal(f.mails.length, 0); assert.equal(f.shares.length, 0);
   if (state !== 'destroyed') assert.equal(f.c.feedbackEmailStatus, '');
@@ -487,25 +539,25 @@ for (const failure of ['zip', 'mail-sync', 'mail-reject']) test('email ' + failu
   if (failure === 'zip') f.zipLoads.push(Error('zip failed'));
   if (failure === 'mail-sync') f.mailLoads.push(Error('mail unavailable'));
   if (failure === 'mail-reject') {const gate = deferred();f.mailLoads.push(gate.promise);queueMicrotask(()=>gate.reject(Error('mail rejected')));}
-  await f.c.generateDiagnosticReport(true);
+  await f.c.generateDiagnosticReport('email');
   assert.equal(f.c.feedbackEmailStatus, 'failed');assert.equal(f.c.diagnosticReportInProgress,false);assert.equal(f.shares.length,0);
   await f.c.generateDiagnosticReport();assert.equal(f.shares.length,1);
 });
 
 test('a late resolver failure changes the prepared draft to fallback exactly once', async () => {
-  const f = fixture(); await f.c.generateDiagnosticReport(true);
+  const f = fixture(); await f.c.generateDiagnosticReport('email');
   f.mails[0].failure(16000001);f.mails[0].failure(16000001);
   assert.equal(f.c.feedbackEmailStatus,'failed');assert.equal(f.events.filter(e=>e[0]==='feedback_email_unavailable').length,1);
 });
 
 test('an old mail callback cannot overwrite a replacement export or revoked capture state', async () => {
-  const f=fixture();await f.c.generateDiagnosticReport(true);const old=f.mails[0].failure;
-  await f.c.generateDiagnosticReport(true);old(16000001);assert.equal(f.c.feedbackEmailStatus,'opened');
+  const f=fixture();await f.c.generateDiagnosticReport('email');const old=f.mails[0].failure;
+  await f.c.generateDiagnosticReport('email');old(16000001);assert.equal(f.c.feedbackEmailStatus,'opened');
   f.c.setStandaloneCrashCapture(false);f.mails[1].failure(16000001);assert.equal(f.c.feedbackEmailStatus,'');
 });
 
 test('capture revocation during compression prevents emailing the old report', async () => {
   const f=fixture(),gate=deferred();f.zipLoads.push(gate.promise);
-  const pending=f.c.generateDiagnosticReport(true);await flush();f.c.setStandaloneCrashCapture(false);
+  const pending=f.c.generateDiagnosticReport('email');await flush();f.c.setStandaloneCrashCapture(false);
   gate.resolve({size:12,path:'/cache/report.zip',fileName:'report.zip'});await pending;assert.equal(f.mails.length,0);
 });

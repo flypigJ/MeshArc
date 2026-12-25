@@ -4,7 +4,7 @@ import { RuntimeDiagnosticService } from './RuntimeDiagnosticService';
 import { common } from '@kit.AbilityKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { deviceInfo, zlib } from '@kit.BasicServicesKit';
-import { fileIo, fileUri } from '@kit.CoreFileKit';
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { systemShare } from '@kit.ShareKit';
 import { DiagnosticEvent, DiagnosticEventStore } from './DiagnosticEventStore';
 import { DiagnosticPrivacy } from './DiagnosticPrivacy';
@@ -295,6 +295,22 @@ export class DiagnosticReportService {
         // A partial archive is never shared, even if cleanup is delayed by the file service.
       }
       throw new Error('Diagnostic report generation failed');
+    }
+  }
+
+  static async save(context: common.UIAbilityContext, result: DiagnosticReportResult,
+    canWrite: () => boolean): Promise<boolean> {
+    const options = new picker.DocumentSaveOptions();
+    options.newFileNames = [result.fileName];
+    const uris: string[] = await new picker.DocumentViewPicker(context).save(options);
+    if (uris.length !== 1 || !uris[0] || !canWrite()) return false;
+    const output: fileIo.File = await fileIo.open(uris[0], fileIo.OpenMode.WRITE_ONLY);
+    try {
+      if (!canWrite()) return false;
+      await fileIo.copyFile(result.path, output.fd);
+      return true;
+    } finally {
+      await fileIo.close(output);
     }
   }
 

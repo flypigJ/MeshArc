@@ -74,6 +74,11 @@ export class AccountDiagnosticsGateway {
     return await DiagnosticReportService.generate(context, input);
   }
 
+  async saveReport(context: common.UIAbilityContext, result: DiagnosticReportResult,
+    canWrite: () => boolean): Promise<boolean> {
+    return DiagnosticReportService.save(context, result, canWrite);
+  }
+
   async shareReport(context: common.UIAbilityContext, result: DiagnosticReportResult): Promise<void> {
     await DiagnosticReportService.share(context, result);
   }

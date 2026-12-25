@@ -1,5 +1,28 @@
 {
   "string": [
+    {"name": "path_target_auto", "value": "Automatic · up to 3 devices"},
+    {"name": "path_target_label", "value": "Device to test"},
+    {"name": "path_target_missing", "value": "Device unavailable. Choose an online device."},
+    {"name": "path_rate_limit", "value": "Wait 30 seconds between probes."},
+    {"name": "path_probe_running", "value": "Testing the path… This takes up to 12 seconds."},
+    {"name": "path_not_active", "value": "Start a capture before probing."},
+    {"name": "path_failed", "value": "Could not update diagnostics. Check the VPN and try again."},
+    {"name": "path_cleared", "value": "Path records cleared."},
+    {"name": "path_probe_direct", "value": "Last probe · Direct, %d ms"},
+    {"name": "path_probe_peer_relay", "value": "Last probe · Peer relay, %d ms"},
+    {"name": "path_probe_derp", "value": "Last probe · DERP relay, %d ms"},
+    {"name": "path_probe_complete", "value": "Automatic probe complete. Select one device to see its path."},
+    {"name": "path_probe_incomplete", "value": "Incomplete probe. Try again while capture is active."},
+    {"name": "path_probe_no_response", "value": "No usable response recorded. Check both devices and retry."},
+    {"name": "path_stopped", "value": "Capture stopped. You can save or share the report."},
+    {"name": "path_countdown", "value": "Capturing · %d s left"},
+    {"name": "path_stop_export", "value": "Stop and share report"},
+    {"name": "path_connect_first", "value": "Connect to the VPN before capturing a path. You can still export a report."},
+    {"name": "path_sampled", "value": "Some events were sampled or omitted. Missing events cannot prove a network failure."},
+    {"name": "diag_report_save", "value": "Save ZIP to Files"},
+    {"name": "diag_saved", "value": "Report saved to Files"},
+    {"name": "diag_save_cancelled", "value": "Save canceled"},
+    {"name": "diag_report_help", "value": "Save a redacted ZIP or share it using the system sheet. No email account is required. Nothing is uploaded automatically."},
     {"name": "signin_setup_title", "value": "Connect your devices"},
     {"name": "signin_setup_hint", "value": "Use Tailscale or choose your own Headscale server. MeshArc connects only after you confirm."},
     {"name": "signin_server_title", "value": "Choose a server"},
@@ -1692,7 +1715,7 @@
     },
     {
       "name": "diagnostic_report_failed",
-      "value": "Failed to generate or share the diagnostic report"
+      "value": "Could not generate, save or share the report."
     },
     {
       "name": "diagnostic_feature_options_title",
@@ -2996,11 +3019,11 @@
     },
     {
       "name": "path_diag_title",
-      "value": "Direct-path diagnostics (Issue #18)"
+      "value": "Direct path diagnostics"
     },
     {
       "name": "path_diag_description",
-      "value": "Off by default. Capture for 3 minutes, retain up to 1536 redacted events; no IPs, keys or payloads. Active probes refresh STUN and probe up to 3 online peers without changing routes. Stop and export the report after reproducing."
+      "value": "Start a 3-minute capture, then reproduce the problem, for example by switching to cellular. Choose a device, run a probe and stop the capture. No IP addresses, keys or payloads are recorded."
     },
     {
       "name": "path_diag_start",
@@ -3008,7 +3031,7 @@
     },
     {
       "name": "path_diag_probe",
-      "value": "Run active probes (capture required)"
+      "value": "Test path"
     },
     {
       "name": "path_diag_stop",
@@ -3040,7 +3063,7 @@
     },
     {
       "name": "standalone_diagnostics_description",
-      "value": "Export a local redacted report without opening Settings. Crash recording is off by default. Enable it to retain up to 5 system crash summaries and code stacks for 24 hours. Reproduce the issue, reopen the app, then export here. Nothing is uploaded automatically. Raw system logs are excluded; a stack may be unavailable if the system provides no event."
+      "value": "Crash recording is off by default. When enabled, up to 5 crash summaries and call stacks are kept locally for 24 hours. After a crash, reopen the app to export them. The system may omit a stack."
     },
     {
       "name": "standalone_diagnostics_enabled",

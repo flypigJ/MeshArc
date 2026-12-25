@@ -1,5 +1,28 @@
 {
   "string": [
+    {"name": "path_target_auto", "value": "自动选择（最多 3 台）"},
+    {"name": "path_target_label", "value": "选择要探测的设备"},
+    {"name": "path_target_missing", "value": "设备不可用，请重新选择在线设备。"},
+    {"name": "path_rate_limit", "value": "两次探测请间隔 30 秒。"},
+    {"name": "path_probe_running", "value": "正在探测路径，最长约 12 秒…"},
+    {"name": "path_not_active", "value": "请先开始采集，再进行探测。"},
+    {"name": "path_failed", "value": "诊断未能更新，请检查 VPN 后重试。"},
+    {"name": "path_cleared", "value": "路径记录已清除。"},
+    {"name": "path_probe_direct", "value": "上次探测为直连，%d 毫秒"},
+    {"name": "path_probe_peer_relay", "value": "上次探测为设备中继，%d 毫秒"},
+    {"name": "path_probe_derp", "value": "上次探测为 DERP 中继，%d 毫秒"},
+    {"name": "path_probe_complete", "value": "自动探测已完成。指定一台设备再探测即可查看其路径。"},
+    {"name": "path_probe_incomplete", "value": "探测记录不完整，请在采集期间重试。"},
+    {"name": "path_probe_no_response", "value": "未记录到有效响应，请确认两台设备均在线后重试。"},
+    {"name": "path_stopped", "value": "已停止采集，现在可以保存或分享报告。"},
+    {"name": "path_countdown", "value": "采集中，剩余 %d 秒"},
+    {"name": "path_stop_export", "value": "停止并分享报告"},
+    {"name": "path_connect_first", "value": "连接 VPN 后可采集路径。现在也可以导出已有报告。"},
+    {"name": "path_sampled", "value": "部分事件被采样或省略，不能仅凭缺失记录判断网络故障。"},
+    {"name": "diag_report_save", "value": "保存 ZIP 到文件"},
+    {"name": "diag_saved", "value": "报告已保存到文件"},
+    {"name": "diag_save_cancelled", "value": "已取消保存"},
+    {"name": "diag_report_help", "value": "可保存脱敏 ZIP 或通过系统分享，无需配置邮箱。报告不会自动上传。"},
     {"name": "signin_setup_title", "value": "连接你的设备"},
     {"name": "signin_setup_hint", "value": "使用 Tailscale 或自建的 Headscale 服务器。\n确认前不会联网。"},
     {"name": "signin_server_title", "value": "选择控制服务器"},
@@ -1664,7 +1687,7 @@
     },
     {
       "name": "diagnostic_report_failed",
-      "value": "诊断报告生成或分享失败"
+      "value": "诊断报告生成、保存或分享失败。"
     },
     {
       "name": "diagnostic_feature_options_title",
@@ -2996,11 +3019,11 @@
     },
     {
       "name": "path_diag_title",
-      "value": "直连路径诊断（Issue #18）"
+      "value": "直连路径诊断"
     },
     {
       "name": "path_diag_description",
-      "value": "默认关闭。采集 3 分钟，最多保留 1536 条脱敏事件；不记录 IP、密钥或负载。主动探测会刷新 STUN 并探测最多 3 台在线设备，不改变路由。复现后停止并导出诊断报告。"
+      "value": "先开始采集，再切换到蜂窝网络等出现问题的环境。选择目标设备并探测，完成后停止采集。采集限时 3 分钟，不记录 IP、密钥或负载。"
     },
     {
       "name": "path_diag_start",
@@ -3008,7 +3031,7 @@
     },
     {
       "name": "path_diag_probe",
-      "value": "主动探测（需已开始采集）"
+      "value": "探测路径"
     },
     {
       "name": "path_diag_stop",
@@ -3040,7 +3063,7 @@
     },
     {
       "name": "standalone_diagnostics_description",
-      "value": "无需进入设置即可导出本地脱敏报告。崩溃记录默认关闭；开启后24小时内最多保留5条系统提供的崩溃摘要和代码栈。可先开启、复现问题后重新打开应用，再从此处导出。不会自动上传；不含原始系统日志，系统未提供事件时可能没有堆栈。"
+      "value": "崩溃记录默认关闭。开启后，本地最多保留 5 条系统提供的崩溃摘要和调用栈，24 小时后过期。复现并重新打开应用后可导出，系统未提供时可能没有调用栈。"
     },
     {
       "name": "standalone_diagnostics_enabled",
