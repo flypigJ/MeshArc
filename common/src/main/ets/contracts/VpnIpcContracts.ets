@@ -16,6 +16,18 @@ export const LOCAL_SEND_REFRESH_RESPONSE_FILE_NAME: string = 'localsend-refresh-
 
 export const PEER_CONNECTIVITY_REQUEST_FILE_NAME: string = 'peer-connectivity-request.json';
 export const PEER_CONNECTIVITY_RESPONSE_FILE_NAME: string = 'peer-connectivity-response.json';
+// Keep slot zero compatible with the original single-file-pair transport.
+export interface PeerConnectivitySlot {
+  requestFile: string;
+  responseFile: string;
+}
+
+export const PEER_CONNECTIVITY_SLOTS: PeerConnectivitySlot[] = [
+  { requestFile: PEER_CONNECTIVITY_REQUEST_FILE_NAME, responseFile: PEER_CONNECTIVITY_RESPONSE_FILE_NAME },
+  { requestFile: 'peer-connectivity-request-1.json', responseFile: 'peer-connectivity-response-1.json' },
+  { requestFile: 'peer-connectivity-request-2.json', responseFile: 'peer-connectivity-response-2.json' }
+];
+
 export const SUNSHINE_PROBE_REQUEST_FILE_NAME: string = 'sunshine-probe-request.json';
 export const SUNSHINE_PROBE_RESPONSE_FILE_NAME: string = 'sunshine-probe-response.json';
 export const MEDIA_SERVICE_PROBE_REQUEST_FILE_NAME: string = 'media-service-probe-request.json';
@@ -47,8 +59,6 @@ export const PORT_FORWARD_STATUS_FILE_NAME: string = 'port-forward-status.json';
 export const PORT_FORWARD_SECRETS_FILE_NAME: string = 'port-forwarding-secrets-v1.json';
 
 export const RPC_CHANNEL_FILE_NAMES: string[] = [
-  PEER_CONNECTIVITY_REQUEST_FILE_NAME,
-  PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
   SUNSHINE_PROBE_REQUEST_FILE_NAME,
   SUNSHINE_PROBE_RESPONSE_FILE_NAME,
   MEDIA_SERVICE_PROBE_REQUEST_FILE_NAME,
@@ -64,6 +74,10 @@ export const RPC_CHANNEL_FILE_NAMES: string[] = [
   PORT_FORWARD_REQUEST_FILE_NAME,
   PORT_FORWARD_RESPONSE_FILE_NAME
 ];
+
+for (const slot of PEER_CONNECTIVITY_SLOTS) {
+  RPC_CHANNEL_FILE_NAMES.push(slot.requestFile, slot.responseFile);
+}
 
 export interface VpnStopRequest {
   requestId: number;

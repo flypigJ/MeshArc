@@ -51,7 +51,7 @@ function fixture(name, budget, responseFile, onPoll = () => {}) {
     `services/${name}`
   ], sandbox, { Service: name });
   const service = new sandbox.Service({ filesDir: '/synthetic-files' });
-  return { ...f, state: f, files, clockReads, run: () => service.requestThroughVpnExtension('one', 777) };
+  return { ...f, state: f, files, clockReads, run: () => service.requestThroughVpnExtension('one', 777, 0) };
 }
 
 for (const [name, budget, response] of services) {

@@ -26,12 +26,25 @@ function fixture(name) {
       { state: 'reachable', pathType: 'direct', reason: '' } : { state: 'available', checkedAt: now, services: [] }));
     await flush();
   };
-  return { service, calls, probe, complete, clock(value) { now = value; } };
+  // Occupy the extra path slots so the next two probes exercise active vs queued cancellation.
+  const reserveExtraSlots = async () => {
+    const blockers = name === 'PeerPathService' ?
+      sandbox.PEER_CONNECTIVITY_SLOTS.slice(1).map((_, i) => probe('busy-' + i, true, true)) : [];
+    await flush();
+    const pending = calls.splice(calls.length - blockers.length, blockers.length);
+    return async () => {
+      for (const call of pending) await complete(call);
+      await Promise.all(blockers);
+    };
+  };
+  return { service, calls, probe, complete, reserveExtraSlots, clock(value) { now = value; } };
 }
 
 for (const name of services) {
   test(`${name}: cancel retires queued work before any RPC or cache hit`, async () => {
-    const f = fixture(name), active = f.probe('one', true, true), queued = f.probe('two', true, true);
+    const f = fixture(name);
+    const release = await f.reserveExtraSlots();
+    const active = f.probe('one', true, true), queued = f.probe('two', true, true);
     await flush(); assert.equal(f.calls.length, 1);
     f.service.cancel('two'); await f.complete(f.calls[0]); await active; await flush();
     const dispatched = f.calls.filter(call => call.peer === 'two');
@@ -40,6 +53,7 @@ for (const name of services) {
     const result = await queued;
     assert.equal(dispatched.length, 0); assert.equal(result.errorMessage, 'cancelled');
     assert.equal(f.service.cache.has('two'), false);
+    await release();
   });
 
   test(`${name}: clearCache retires active work and prevents late cache refill`, async () => {
@@ -49,11 +63,14 @@ for (const name of services) {
   });
 
   test(`${name}: clearing all cache also retires work still queued for another peer`, async () => {
-    const f = fixture(name), active = f.probe('one', true, true), queued = f.probe('two', true, true); await flush();
+    const f = fixture(name);
+    const release = await f.reserveExtraSlots();
+    const active = f.probe('one', true, true), queued = f.probe('two', true, true); await flush();
     f.service.clearCache(); await f.complete(f.calls[0]); await active; await flush();
     const unexpected = f.calls.find(call => call.peer === 'two'); if (unexpected) await f.complete(unexpected);
     const result = await queued;
     assert.equal(f.calls.length, 1); assert.equal(result.errorMessage, 'cancelled'); assert.equal(f.service.cache.size, 0);
+    await release();
   });
 
   test(`${name}: disconnect overrides warm cache and evicts it`, async () => {
@@ -99,17 +116,22 @@ for (const name of services) {
 
   test(`${name}: a cancelled queued request cannot return an earlier warm cache`, async () => {
     const f = fixture(name), warm = f.probe('two'); await flush(); await f.complete(f.calls[0]); await warm;
+    const release = await f.reserveExtraSlots();
     const active = f.probe('one', true, true), queued = f.probe('two'); await flush();
     f.service.cancel('two'); await f.complete(f.calls[1]); await active;
     assert.equal((await queued).errorMessage, 'cancelled'); assert.equal(f.calls.length, 2);
+    await release();
   });
 
   test(`${name}: single-peer cache invalidation does not cancel another active peer`, async () => {
-    const f = fixture(name), active = f.probe('one', true, true), queued = f.probe('two', true, true); await flush();
+    const f = fixture(name);
+    const release = await f.reserveExtraSlots();
+    const active = f.probe('one', true, true), queued = f.probe('two', true, true); await flush();
     f.service.clearCache('two'); await f.complete(f.calls[0]);
     assert.equal((await active).errorMessage, undefined);
     assert.equal((await queued).errorMessage, 'cancelled');
     assert.equal(f.service.cache.has('one'), true); assert.equal(f.service.cache.has('two'), false);
+    await release();
   });
 
   test(`${name}: new work after clearing active work cannot inherit its late result`, async () => {

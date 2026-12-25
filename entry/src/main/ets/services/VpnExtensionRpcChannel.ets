@@ -55,7 +55,7 @@ export interface PeerProbeRunOptions<T> {
   cacheTtl: (cached: T) => number;
   cancelledResult: () => T;
   disconnectedResult: () => T;
-  performRpc: (peerKey: string, requestId: number) => Promise<string>;
+  performRpc: (peerKey: string, requestId: number, slot: number) => Promise<string>;
   parseResult: (rawResult: string) => T;
 }
 
@@ -66,6 +66,11 @@ interface RawRpcEnvelopeCandidate {
 interface RawRpcResponseCandidate {
   requestId?: number;
   result?: string;
+}
+
+interface WaitingProbe {
+  peerKey: string;
+  start: (slot: number) => void;
 }
 
 interface InFlightProbeEntry<T> {
@@ -370,17 +375,22 @@ export class VpnExtensionRpcServer {
 }
 
 /**
- * Shared probe FIFO serializer, generation-based cancellation, monotonic requestId
+ * Bounded per-peer FIFO scheduler, generation-based cancellation, monotonic requestId
  * allocator, and non-forced in-flight request coalescer for peer probe services.
  */
 export class PeerProbeCoordinator<T> {
   private readonly cache: Map<string, T>;
   private readonly requestIds: Map<string, number> = new Map<string, number>();
   private readonly inFlight: Map<string, InFlightProbeEntry<T>> = new Map<string, InFlightProbeEntry<T>>();
-  private queue: Promise<void> = Promise.resolve();
+  private readonly waiting: WaitingProbe[] = [];
+  private readonly activePeers: Set<string> = new Set<string>();
+  private readonly freeSlots: number[] = [];
   private lastExtensionRequestId: number = 0;
 
-  constructor(cache: Map<string, T>) {
+  constructor(cache: Map<string, T>, slotCount: number = 1) {
+    for (let slot: number = 0; slot < slotCount; slot++) {
+      this.freeSlots.push(slot);
+    }
     this.cache = cache;
   }
 
@@ -416,8 +426,12 @@ export class PeerProbeCoordinator<T> {
         return existing.promise;
       }
     }
-    const taskPromise: Promise<T> = this.enqueue((): Promise<T> =>
-      this.executeProbe(peerKey, eligibleForCache, force, generation, options));
+    const taskPromise: Promise<T> = this.acquireSlot(peerKey).then((slot: number) =>
+      this.executeProbe(peerKey, eligibleForCache, force, generation, options, slot).finally(() => {
+        this.activePeers.delete(peerKey);
+        this.freeSlots.push(slot);
+        this.dispatch();
+      }));
     if (eligibleForCache && !force) {
       const entry: InFlightProbeEntry<T> = { generation: generation, promise: taskPromise };
       this.inFlight.set(peerKey, entry);
@@ -433,7 +447,7 @@ export class PeerProbeCoordinator<T> {
   }
 
   private async executeProbe(peerKey: string, eligibleForCache: boolean, force: boolean,
-    requestGeneration: number, options: PeerProbeRunOptions<T>): Promise<T> {
+    requestGeneration: number, options: PeerProbeRunOptions<T>, slot: number): Promise<T> {
     if (this.requestIds.get(peerKey) !== requestGeneration) {
       return options.cancelledResult();
     }
@@ -448,7 +462,7 @@ export class PeerProbeCoordinator<T> {
         return cached;
       }
     }
-    const resultText: string = await options.performRpc(peerKey, this.nextExtensionRequestId());
+    const resultText: string = await options.performRpc(peerKey, this.nextExtensionRequestId(), slot);
     if (this.requestIds.get(peerKey) !== requestGeneration) {
       return options.cancelledResult();
     }
@@ -457,10 +471,24 @@ export class PeerProbeCoordinator<T> {
     return parsed;
   }
 
-  private enqueue(task: () => Promise<T>): Promise<T> {
-    let release: () => void = () => {};
-    const previous: Promise<void> = this.queue;
-    this.queue = new Promise<void>((resolve: () => void) => { release = resolve; });
-    return previous.then(task).finally(() => release());
+  private acquireSlot(peerKey: string): Promise<number> {
+    return new Promise<number>((resolve: (slot: number) => void) => {
+      const job: WaitingProbe = { peerKey: peerKey, start: resolve };
+      this.waiting.push(job);
+      this.dispatch();
+    });
+  }
+
+  private dispatch(): void {
+    // Skip busy peers so a repeated refresh cannot block unrelated devices.
+    while (this.freeSlots.length > 0) {
+      const index: number = this.waiting.findIndex((job: WaitingProbe) => !this.activePeers.has(job.peerKey));
+      if (index < 0) {
+        return;
+      }
+      const job: WaitingProbe = this.waiting.splice(index, 1)[0];
+      this.activePeers.add(job.peerKey);
+      job.start(this.freeSlots.shift()!);
+    }
   }
 }

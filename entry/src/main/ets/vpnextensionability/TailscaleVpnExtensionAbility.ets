@@ -45,8 +45,7 @@ import {
   MEDIA_SERVICE_PROBE_REQUEST_FILE_NAME,
   MEDIA_SERVICE_PROBE_RESPONSE_FILE_NAME,
   MeshArcReceiverStatus,
-  PEER_CONNECTIVITY_REQUEST_FILE_NAME,
-  PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
+  PEER_CONNECTIVITY_SLOTS,
   PORT_FORWARD_REQUEST_FILE_NAME,
   PORT_FORWARD_RESPONSE_FILE_NAME,
   PORT_FORWARD_STATUS_FILE_NAME,
@@ -285,7 +284,7 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
   private taildropIncomingSnapshotInFlight: boolean = false;
   private currentVisibleStatus: string = 'VPN extension lifecycle entered';
   private backendStopWatcher?: fileIo.Watcher;
-  private peerConnectivityInFlight: boolean = false;
+  private readonly peerConnectivitySlots: Set<number> = new Set<number>();
   private sunshineProbeInFlight: boolean = false;
   private mediaServiceProbeInFlight: boolean = false;
   private localSendRefreshInFlight: boolean = false;
@@ -953,7 +952,7 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
 
   private dnsRequestsDrained(): boolean {
     return !this.statusUpdateInFlight && !this.peerSnapshotInFlight && !this.taildropIncomingSnapshotInFlight &&
-      !this.peerConnectivityInFlight && !this.sunshineProbeInFlight && !this.mediaServiceProbeInFlight &&
+      this.peerConnectivitySlots.size === 0 && !this.sunshineProbeInFlight && !this.mediaServiceProbeInFlight &&
       !this.localSendRefreshInFlight && !this.taildropSendInFlight && !this.taildropCancelInFlight &&
       !this.taildropReceiveInFlight && !this.taildriveQueryInFlight && !this.taildriveTransferInFlight &&
       !this.taildriveManualTransferInFlight && !this.taildriveControlInFlight && !this.dnsDiagnosticInFlight &&
@@ -2057,12 +2056,18 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
   }
 
   private processPeerConnectivityRequest(): void {
-    if (this.peerConnectivityInFlight) {
+    for (let slot: number = 0; slot < PEER_CONNECTIVITY_SLOTS.length; slot++) {
+      this.processPeerConnectivitySlot(slot);
+    }
+  }
+
+  private processPeerConnectivitySlot(slot: number): void {
+    if (this.peerConnectivitySlots.has(slot)) {
       return;
     }
     const rpcServer: VpnExtensionRpcServer = this.ensureRpcServer();
     const envelope: VpnRawRpcEnvelope | undefined = rpcServer.peekRawRequest(
-      this.context.filesDir, PEER_CONNECTIVITY_REQUEST_FILE_NAME);
+      this.context.filesDir, PEER_CONNECTIVITY_SLOTS[slot].requestFile);
     if (envelope === undefined || envelope.parseError === true || envelope.requestId <= 0) {
       return;
     }
@@ -2072,22 +2077,23 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
         !/^peer-[a-f0-9]{16}$/.test(request.peerKey)) {
         return;
       }
-      this.peerConnectivityInFlight = true;
+      this.peerConnectivitySlots.add(slot);
       nativeBridge.backendPeerConnectivityAsync(request.peerKey)
         .then((result: string) => {
-          rpcServer.writeResponse(this.context.filesDir, PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
+          rpcServer.writeResponse(this.context.filesDir, PEER_CONNECTIVITY_SLOTS[slot].responseFile,
             request.requestId, result);
         })
         .catch(() => {
           const failedResult: string = '{"state":"failed","reason":"extension_error",' +
             '"sent":0,"received":0,"lossPercent":0,"minLatencyMs":0,"avgLatencyMs":0,"maxLatencyMs":0}';
-          rpcServer.writeResponse(this.context.filesDir, PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
+          rpcServer.writeResponse(this.context.filesDir, PEER_CONNECTIVITY_SLOTS[slot].responseFile,
             request.requestId, failedResult);
         })
         .finally(() => {
-          this.peerConnectivityInFlight = false;
+          this.peerConnectivitySlots.delete(slot);
         });
     } catch (_error) {
+      this.peerConnectivitySlots.delete(slot);
     }
   }
 

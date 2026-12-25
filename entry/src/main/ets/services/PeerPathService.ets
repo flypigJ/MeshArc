@@ -1,8 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import {
   ConnectionPathType,
-  PEER_CONNECTIVITY_REQUEST_FILE_NAME,
-  PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
+  PEER_CONNECTIVITY_SLOTS,
   PeerPathResult
 } from '@tailscale/common';
 import { PeerProbeCoordinator, PeerProbeRunOptions, PeerRpcRequestPayload, VpnExtensionRpcChannel, VpnRpcRequestOptions, VpnRpcResult } from './VpnExtensionRpcChannel';
@@ -22,7 +21,7 @@ interface NativePeerPathResult {
 
 export class PeerPathService {
   private readonly cache: Map<string, PeerPathResult> = new Map<string, PeerPathResult>();
-  private readonly coordinator: PeerProbeCoordinator<PeerPathResult> = new PeerProbeCoordinator<PeerPathResult>(this.cache);
+  private readonly coordinator: PeerProbeCoordinator<PeerPathResult> = new PeerProbeCoordinator<PeerPathResult>(this.cache, PEER_CONNECTIVITY_SLOTS.length);
   private readonly context: common.UIAbilityContext;
 
   constructor(context: common.UIAbilityContext) {
@@ -50,19 +49,19 @@ export class PeerPathService {
         const result: PeerPathResult = { type: 'unknown', checkedAt: Date.now(), errorMessage: 'mesh_disconnected' };
         return result;
       },
-      performRpc: (targetPeerKey: string, requestId: number): Promise<string> =>
-        this.requestThroughVpnExtension(targetPeerKey, requestId),
+      performRpc: (targetPeerKey: string, requestId: number, slot: number): Promise<string> =>
+        this.requestThroughVpnExtension(targetPeerKey, requestId, slot),
       parseResult: (resultText: string): PeerPathResult => this.parse(resultText)
     };
     return this.coordinator.runProbe(peerKey, vpnConnected, force, runOptions);
   }
 
-  private async requestThroughVpnExtension(peerKey: string, requestId: number): Promise<string> {
+  private async requestThroughVpnExtension(peerKey: string, requestId: number, slot: number): Promise<string> {
     const payload: PeerRpcRequestPayload = { requestId: requestId, peerKey: peerKey };
     const rpcOptions: VpnRpcRequestOptions = {
       filesDir: this.context.filesDir,
-      requestFile: PEER_CONNECTIVITY_REQUEST_FILE_NAME,
-      responseFile: PEER_CONNECTIVITY_RESPONSE_FILE_NAME,
+      requestFile: PEER_CONNECTIVITY_SLOTS[slot].requestFile,
+      responseFile: PEER_CONNECTIVITY_SLOTS[slot].responseFile,
       requestId: requestId,
       requestJson: JSON.stringify(payload),
       timeoutMs: TIMEOUT_MS,

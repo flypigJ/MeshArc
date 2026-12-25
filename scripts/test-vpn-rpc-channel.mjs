@@ -26,6 +26,40 @@ function extractModuleConst(source, name) {
   return match[0];
 }
 
+test('slow peers do not block fast peers or reuse their RPC files', async () => {
+  const mem = createMemoryFileIo(), timers = [], calls = [];
+  const sandbox = {
+    fileIo: mem.fileIo, systemDateTime: { TimeType: { STARTUP: 0 }, getUptime: () => 0 },
+    setTimeout: resolve => timers.push(resolve),
+    nativeBridge: { backendPeerConnectivityAsync: key => new Promise(resolve => calls.push({ key, resolve })) }
+  };
+  loadEtsModules(['services/AtomicFileStore', 'services/VpnExtensionRpcChannel', 'services/PeerPathService'], sandbox);
+  const source = readEtsSource('vpnextensionability/TailscaleVpnExtensionAbility');
+  const methods = ['processPeerConnectivityRequest', 'processPeerConnectivitySlot']
+    .map(name => extractClassMethod(source, name)).join('\n');
+  const extension = vm.runInContext(stripEtsModuleSyntax('new class {\n' + methods + '\n}()'), sandbox);
+  const server = new sandbox.VpnExtensionRpcServer();
+  Object.assign(extension, { context: { filesDir: '/files' }, ensureRpcServer: () => server,
+    peerConnectivitySlots: new Set() });
+  const service = new sandbox.PeerPathService(extension.context);
+  const keys = [1, 2, 3, 4].map(n => 'peer-' + String(n).padStart(16, '0'));
+  const results = keys.map(key => service.probe(key, true, true));
+  await flushMicrotasks();
+  extension.processPeerConnectivityRequest();
+  assert.deepEqual(calls.map(c => c.key), keys.slice(0, 3));
+  for (const i of [1, 3, 2, 0]) {
+    calls[i].resolve(JSON.stringify({ state: 'reachable', pathType: 'direct', latencyMs: i + 1 }));
+    await flushMicrotasks();
+    timers.splice(0).forEach(resolve => resolve());
+    await flushMicrotasks();
+    extension.processPeerConnectivityRequest();
+    assert.equal((await results[i]).latencyMs, i + 1);
+  }
+  assert.deepEqual(calls.map(c => c.key), keys);
+  server.resetAll('/files', sandbox.RPC_CHANNEL_FILE_NAMES);
+  assert.equal([...mem.files.keys()].some(path => path.includes('peer-connectivity')), false);
+});
+
 test('atomic .tmp -> rename client request and server response writes never expose partial JSON or open IPC targets directly', async () => {
   let nowMs = 1_796_000_000_000;
   const mem = createMemoryFileIo({ shortWriteChunkBytes: 7 });
