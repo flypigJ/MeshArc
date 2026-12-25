@@ -463,8 +463,7 @@ export class VpnSessionController {
       (status.includes('start requested') || status.includes('authorization') || status.includes('starting')));
   }
 
-  needsLogin(): boolean {
-    const status: string = this.host.getBackendStatus();
+  needsLogin(status: string = this.host.getBackendStatus()): boolean {
     return status.includes('NeedsLogin') || status.includes('loginURLReady=true');
   }
 
@@ -749,7 +748,7 @@ export class VpnSessionController {
       this.startBackendReadinessPolling(allowRecovery);
     } catch (error) {
       this.host.recordDiagnosticEvent('backend_start_failed', 'start');
-      this.host.setBackendStatus(DiagnosticPrivacy.formatNativeFailure('Tailscale Backend Failed', error));
+      this.host.setBackendStatus(DiagnosticPrivacy.formatNativeFailure('FAILED | backend start', error));
       this.host.setBackendReady(true);
       this.host.setBackendInitializationVisible(false);
       this.host.setDevicesLoading(false);
@@ -782,11 +781,18 @@ export class VpnSessionController {
         this.vpnOwnsBackendSnapshot()) {
         return;
       }
+      const running: boolean = snapshot.status.includes('state=Running');
+      const approval: boolean = snapshot.account.needsApproval || snapshot.status.includes('NeedsMachineAuth');
+      const login: boolean = this.needsLogin(snapshot.status);
+      // A health poll can race the first failed lookup. Only an actual account
+      // result or a new failure can replace the user-visible retry action.
+      if (this.canRetryBackendStartup() && !running && !approval && !login &&
+        !snapshot.status.startsWith('FAILED')) return;
       this.host.setBackendStatus(snapshot.status);
       if (!this.isConnected()) {
         this.host.applyBackendTaildropSnapshot(snapshot.taildrop);
       }
-      if (snapshot.status.includes('state=Running')) {
+      if (running) {
         if (this.host.getAuthKeyStatus() === 'needs_approval') {
           this.host.setAuthKeyStatus('authenticated');
         }
@@ -828,7 +834,7 @@ export class VpnSessionController {
               });
           }
         }
-      } else if (snapshot.account.needsApproval || snapshot.status.includes('NeedsMachineAuth')) {
+      } else if (approval) {
         this.host.setBackendReady(true);
         this.host.setBackendInitializationVisible(false);
         this.host.setDevicesLoading(false);
@@ -837,7 +843,7 @@ export class VpnSessionController {
         this.applyPeers([]);
         this.applyAccountSummary(snapshot.account);
         this.completeSecureLoginAfterAuthentication();
-      } else if (this.needsLogin()) {
+      } else if (login) {
         this.host.setBackendReady(true);
         this.host.setBackendInitializationVisible(false);
         this.host.setDevicesLoading(false);
@@ -858,7 +864,7 @@ export class VpnSessionController {
         this.vpnOwnsBackendSnapshot()) {
         return;
       }
-      this.host.setBackendStatus(DiagnosticPrivacy.formatNativeFailure('Tailscale Backend Failed', error));
+      this.host.setBackendStatus(DiagnosticPrivacy.formatNativeFailure('FAILED | backend snapshot', error));
       this.host.setBackendReady(true);
       this.host.setBackendInitializationVisible(false);
       this.host.setDevicesLoading(false);
@@ -1410,7 +1416,8 @@ export class VpnSessionController {
     }
     await this.refreshBackendStatus();
     if (generation !== this.host.getLifecycleGeneration() || !this.host.isControlServerConfirmed() ||
-      this.isBackendLoading() || this.host.isConnectInProgress() || this.host.isDisconnectInProgress() ||
+      this.isBackendLoading() || this.readinessDeadline >= 0 ||
+      this.host.isConnectInProgress() || this.host.isDisconnectInProgress() ||
       this.backendRestartDeferred || this.vpnFailedExtensionRecoveryInFlight ||
       this.vpnBackendHandoffInFlight || this.uiBackendPreemptPromise !== undefined ||
       this.refreshVpnProbeStatus() ||
@@ -1727,20 +1734,21 @@ export class VpnSessionController {
     this.stopBackendReadinessPolling();
     const generation: number = this.host.getLifecycleGeneration();
     const epoch: number = this.readinessEpoch;
-    // A pending native snapshot can also stall the poll itself. Keep its
-    // deadline independent and never restart an engine owned by the VPN.
-    if (this.host.isBackendInitializationVisible()) {
-      // Before the extension takes over, the UI process owns the control
-      // connection. Its Go network monitor cannot see the extension's events.
+    // A pending native snapshot must not block the deadline. Silent recovery
+    // owns the devices spinner too, but login and VPN handoff have their own timers.
+    const visible: boolean = this.host.isBackendInitializationVisible();
+    if (visible || (!this.vpnOwnsBackendSnapshot() && !this.host.isLoginInProgress() &&
+      !this.host.isLogoutInProgress())) {
       this.startupNetworkMonitor?.start();
       this.readinessDeadline = setTimeout(() => {
-        if (epoch !== this.readinessEpoch || generation !== this.host.getLifecycleGeneration() ||
-          !this.isBackendLoading() || this.vpnOwnsBackendSnapshot()) return;
+        if (epoch !== this.readinessEpoch) return;
         this.stopBackendReadinessPolling();
+        if (generation !== this.host.getLifecycleGeneration() || this.host.isBackendReady() ||
+          this.vpnOwnsBackendSnapshot() || this.host.isLoginInProgress() || this.host.isLogoutInProgress()) return;
         this.invalidateHomeReadGuard();
-        this.host.recordDiagnosticEvent('backend_start_timeout', allowRecovery ? 'initial' : 'retry');
+        this.host.recordDiagnosticEvent('backend_start_timeout', visible ? (allowRecovery ? 'initial' : 'retry') : 'silent');
         this.finishStartupTimeout();
-        if (allowRecovery && this.isAppInForeground()) void this.retryBackendStartup();
+        if (visible && allowRecovery && this.isAppInForeground()) void this.retryBackendStartup();
       }, BACKEND_STARTUP_TIMEOUT_MS);
     }
     this.scheduleBackendReadinessPoll(generation, 0, epoch);
@@ -1772,6 +1780,8 @@ export class VpnSessionController {
     this.host.setDevicesLoading(true);
     this.host.recordDiagnosticEvent('backend_recovery_requested', 'startup');
     this.readinessDeadline = setTimeout(() => {
+      if (epoch !== this.readinessEpoch) return;
+      this.readinessDeadline = -1;
       if (!current()) return;
       this.stopBackendReadinessPolling();
       this.finishStartupTimeout();
@@ -1809,7 +1819,7 @@ export class VpnSessionController {
         const status: string = this.host.getBackendStatus();
         if (generation !== this.host.getLifecycleGeneration() || this.host.isBackendReady() ||
           this.isConnected() ||
-          status.startsWith('FAILED') || (status.startsWith('STOPPED') && !this.isBackendLoading())) {
+          status.startsWith('FAILED') || (status.startsWith('STOPPED') && this.readinessDeadline < 0)) {
           this.stopBackendReadinessPolling();
           return;
         }

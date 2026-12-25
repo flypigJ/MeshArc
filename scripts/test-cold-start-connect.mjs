@@ -133,7 +133,7 @@ function createControllerFixture(options = {}) {
     setBackendReady: value => { state.ready = value; },
     isBackendInitializationVisible: () => state.initializing,
     setBackendInitializationVisible: value => { state.initializing = value; },
-    setDevicesLoading() {},
+    setDevicesLoading: value => { state.devicesLoading = value; },
     hasAuthenticatedSession: () => state.hasAuthenticatedSession,
     setHasAuthenticatedSession: v => { state.hasAuthenticatedSession = v; },
     isConnectInProgress: () => state.connectInProgress,
@@ -282,6 +282,74 @@ test('cold start has one bounded recovery even if a snapshot hangs, and ignores 
   assert.equal(f.calls.startBackend.length, 3);
   assert.equal(f.state.initializing, true);
   assert.equal(f.calls.startVpnExtension, 0);
+});
+
+test('a thrown backend start offers a retry without claiming that login expired', () => {
+  const f = startupFixture({ hasAuthenticatedSession: true });
+  f.ctrl.vpnCommandGateway.startBackend = () => { throw new Error('native startup unavailable'); };
+  f.ctrl.startBackend();
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+  assert.equal(f.ctrl.isBackendLoading(), false);
+  assert.equal(f.ctrl.needsLogin(), false);
+  assert.equal(f.state.hasAuthenticatedSession, true);
+  assert.doesNotMatch(f.state.backendStatus, /native startup unavailable/);
+});
+
+test('a rejected first snapshot leaves the checking screen and can be retried', async () => {
+  const f = startupFixture();
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = async () => { throw new Error('snapshot unavailable'); };
+  f.ctrl.startBackend();
+  await f.clock.fire(ms => ms === 0);
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+  assert.equal(f.ctrl.needsLogin(), false);
+  assert.equal(f.pending.size, 0);
+  await f.ctrl.retryBackendStartup();
+  assert.equal(f.calls.startBackend.length, 2);
+  assert.equal(f.state.initializing, true);
+});
+
+test('a stalled silent recovery releases the device list and waits for an explicit retry', async () => {
+  const f = startupFixture({ hasAuthenticatedSession: true });
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = () => new Promise(() => {});
+  f.ctrl.startBackend(false);
+  assert.equal(f.state.initializing, false);
+  assert.equal(f.state.devicesLoading, true);
+  await f.clock.fire(ms => ms === 0);
+  await f.clock.deadline();
+  assert.equal(f.state.devicesLoading, false);
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+  assert.equal(f.ctrl.needsLogin(), false);
+  assert.equal(f.state.hasAuthenticatedSession, true);
+  assert.equal(f.calls.stopBackend, 0);
+  assert.equal(f.calls.startBackend.length, 1);
+  assert.equal(f.pending.size, 0);
+});
+
+test('a stopped snapshot cannot keep restarting a silent backend or resetting its deadline', async () => {
+  const f = startupFixture({ hasAuthenticatedSession: true });
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = async () => ({
+    status: 'STOPPED | backend not started', account: {}, taildrop: {}
+  });
+  f.ctrl.startBackend(false);
+  await f.clock.fire(ms => ms === 0);
+  for (let i = 0; i < 3; i++) await f.ctrl.refreshOrRecoverBackend(f.state.lifecycleGeneration);
+  assert.equal(f.calls.startBackend.length, 1);
+  await f.clock.deadline();
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+});
+
+test('a transient snapshot after a startup exception cannot replace Retry with endless Checking', async () => {
+  const f = startupFixture();
+  f.ctrl.vpnCommandGateway.startBackend = () => { throw new Error('unavailable'); };
+  f.ctrl.startBackend();
+  await f.ctrl.refreshBackendStatus();
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = async () => ({
+    status: 'OK | state=NeedsLogin', account: { addresses: [], deviceName: '', loginName: '' }, taildrop: {}
+  });
+  await f.ctrl.refreshBackendStatus();
+  assert.equal(f.ctrl.needsLogin(), true);
+  assert.equal(f.ctrl.canRetryBackendStartup(), false);
 });
 
 test('an explicit authentication result finishes startup and cancels its deadline', async () => {
