@@ -1,9 +1,11 @@
 param(
   [ValidateSet('default', 'release')]
-  [string]$Product = 'default'
+  [string]$Product = 'default',
+  [switch]$Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Unsigned -and $Product -ne 'release') { throw '-Unsigned requires -Product release.' }
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $installedDevEcoHomes = Get-ChildItem -Path (Join-Path $env:ProgramFiles 'Huawei') `
@@ -147,8 +149,9 @@ if ($moduleJson.app.compileSdkVersion -notmatch '^26\.0\.0(?:\.|$)' -or
 }
 
 if ($Product -eq 'release') {
-  if ($hap.Name -ne 'entry-default-signed.hap') {
-    throw "Release verification requires signed HAP entry-default-signed.hap, got $($hap.Name)"
+  $kind = if ($Unsigned) { 'unsigned' } else { 'signed' }
+  if ($hap.Name -ne "entry-default-$kind.hap") {
+    throw "Expected a $kind Release HAP, got $($hap.Name)"
   }
   if ($moduleJson.app.debug -eq $true) {
     throw 'Release HAP must have app.debug = false.'
@@ -159,21 +162,40 @@ if ($Product -eq 'release') {
     throw "Release HAP version ($($moduleJson.app.versionName)/$($moduleJson.app.versionCode)) does not match AppScope/app.json5 ($($appJson.app.versionName)/$($appJson.app.versionCode))."
   }
   $appOutputDirectory = Join-Path $projectRoot 'build\outputs\release'
-  $signedApp = Get-ChildItem -LiteralPath $appOutputDirectory -Filter '*-signed.app' -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
-  if (-not $signedApp) {
-    throw "Signed release .app package was not found under $appOutputDirectory"
+  $apps = @(Get-ChildItem -LiteralPath $appOutputDirectory -Filter "*-$kind.app" -File -ErrorAction SilentlyContinue)
+  if ($apps.Count -ne 1) {
+    throw "Expected exactly one $kind release .app under $appOutputDirectory"
   }
-  $appEntries = tar -tf $signedApp.FullName
+  $app = $apps[0]
+  $appEntries = tar -tf $app.FullName
   if ($appEntries -notcontains 'pack.info') {
-    throw "Signed release .app is missing pack.info: $($signedApp.FullName)"
+    throw "Release .app is missing pack.info: $($app.FullName)"
   }
-  $packInfo = (tar -xOf $signedApp.FullName 'pack.info') | ConvertFrom-Json
+  $packInfo = (tar -xOf $app.FullName 'pack.info') | ConvertFrom-Json
   if ([int64]$packInfo.summary.app.version.code -ne [int64]$appJson.app.versionCode -or
-    $packInfo.summary.app.version.name -ne $appJson.app.versionName) {
-    throw "Signed release .app pack.info version ($($packInfo.summary.app.version.name)/$($packInfo.summary.app.version.code)) does not match AppScope/app.json5."
+      $packInfo.summary.app.version.name -ne $appJson.app.versionName) {
+    throw 'Release .app pack.info version does not match AppScope/app.json5.'
   }
-  Write-Host "Verified signed release APP ($($packInfo.summary.app.version.name) / $($packInfo.summary.app.version.code)): $($signedApp.FullName)"
+  if ($Unsigned) {
+    if ($moduleJson.app.bundleName -ne $appJson.app.bundleName -or
+        $packInfo.summary.app.bundleName -ne $appJson.app.bundleName) {
+      throw 'Unexpected unsigned Release bundle name.'
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($app.FullName)
+    try {
+      $entries = @($archive.Entries | Where-Object { $_.FullName -like '*.hap' })
+      if ($entries.Count -ne 1) { throw 'Expected one embedded entry HAP.' }
+      $content = $entries[0].Open()
+      try {
+        $embeddedHash = (Get-FileHash -Algorithm SHA256 -InputStream $content).Hash
+      } finally { $content.Dispose() }
+      if ($embeddedHash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $hap.FullName).Hash) {
+        throw 'The embedded HAP differs from the standalone unsigned HAP.'
+      }
+    } finally { $archive.Dispose() }
+  }
+  Write-Host "Verified $kind release APP ($($packInfo.summary.app.version.name) / $($packInfo.summary.app.version.code)): $($app.FullName)"
 }
 
 Write-Host "Verified $Product HAP using Release SDK $($moduleJson.app.compileSdkVersion), API 26-only, hardened AArch64 Go/N-API (RELRO/BIND_NOW/NX): $($hap.FullName)"

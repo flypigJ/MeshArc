@@ -19,7 +19,25 @@ const builder = name => {
 test('every product explicitly compiles, targets and requires API 26', () => {
   assert.equal(baseline.verifySdkBaseline(profile()), 2);
   const example = JSON.parse(readFileSync(new URL('../build-profile.example.json5', import.meta.url), 'utf8'));
-  assert.equal(baseline.verifySdkBaseline(example), 1);
+  assert.equal(baseline.verifySdkBaseline(example), 2);
+  assert.equal(baseline.verifySdkBaseline(example, true), 2);
+});
+
+test('the unsigned release preflight rejects missing or ambiguous products and all signing settings', () => {
+  const example = JSON.parse(readFileSync(new URL('../build-profile.example.json5', import.meta.url), 'utf8'));
+  for (const mutate of [
+    app => app.products.pop(),
+    app => app.products.push({ ...app.products[1] }),
+    app => { delete app.signingConfigs; },
+    app => { app.signingConfigs = [{ name: 'test' }]; },
+    app => { app.products[0].signingConfig = 'default'; },
+    app => { app.products[1].signingConfig = 'release'; }
+  ]) {
+    const candidate = structuredClone(example);
+    mutate(candidate.app);
+    assert.throws(() => baseline.verifySdkBaseline(candidate, true), /unsigned build/);
+    assert.doesNotThrow(() => baseline.verifySdkBaseline(candidate));
+  }
 });
 
 for (const field of sdkFields) {

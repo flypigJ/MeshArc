@@ -14,6 +14,19 @@
             "useNormalizedOHMUrl": true
           }
         }
+      },
+      {
+        "name": "release",
+        "compatibleSdkVersion": "26.0.0",
+        "targetSdkVersion": "26.0.0",
+        "compileSdkVersion": "26.0.0",
+        "runtimeOS": "HarmonyOS",
+        "buildOption": {
+          "strictMode": {
+            "caseSensitiveCheck": true,
+            "useNormalizedOHMUrl": true
+          }
+        }
       }
     ],
     "buildModeSet": [
@@ -28,11 +41,13 @@
   "modules": [
     {
       "name": "entry",
-      "srcPath": "./entry"
+      "srcPath": "./entry",
+      "targets": [{ "name": "default", "applyToProducts": ["default", "release"] }]
     },
     {
       "name": "common",
-      "srcPath": "./common"
+      "srcPath": "./common",
+      "targets": [{ "name": "default", "applyToProducts": ["default", "release"] }]
     }
   ]
 }

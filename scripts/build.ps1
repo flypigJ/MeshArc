@@ -1,9 +1,13 @@
 param(
   [ValidateSet('default', 'release')]
-  [string]$Product = 'default'
+  [string]$Product = 'default',
+  [switch]$Unsigned
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Unsigned -and $Product -ne 'release') {
+  throw '-Unsigned is reserved for the release product.'
+}
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $targetApiLevel = '26'
@@ -150,14 +154,19 @@ $env:NODE_PATH = @(
   (Join-Path $devecoHome 'tools\hvigor\hvigor-ohos-plugin\node_modules')
 ) -join ';'
 
+$profileChecks = @((Join-Path $projectRoot 'build-profile.json5'))
+if ($Unsigned) { $profileChecks += '--unsigned' }
+& node (Join-Path $PSScriptRoot 'verify-sdk-baseline.cjs') @profileChecks
+if ($LASTEXITCODE -ne 0) {
+  throw 'SDK or signing configuration verification failed.'
+}
+
+if ($Unsigned -and (Test-Path -LiteralPath (Join-Path $projectRoot 'entry\build\release\outputs\default\entry-default-signed.hap'))) {
+  throw 'An existing signed HAP would be ambiguous. Use a separate unsigned build directory.'
+}
+
 & node (Join-Path $PSScriptRoot 'update-runtime-fingerprint.mjs')
 if ($LASTEXITCODE -ne 0) { throw 'Diagnostic fingerprint generation failed' }
-
-& node (Join-Path $PSScriptRoot 'verify-sdk-baseline.cjs') `
-  (Join-Path $projectRoot 'build-profile.json5')
-if ($LASTEXITCODE -ne 0) {
-  throw 'API 26 SDK baseline verification failed.'
-}
 
 $pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
 $nativePowerShell = if ($pwshCmd) { $pwshCmd.Source } else { (Get-Command powershell.exe -ErrorAction Stop).Source }
@@ -167,20 +176,22 @@ if ($LASTEXITCODE -ne 0) {
   throw "OpenHarmony Go build failed with exit code $LASTEXITCODE"
 }
 
-$otherProduct = if ($Product -eq 'release') { 'default' } else { 'release' }
-foreach ($staleProductPath in @(
-  (Join-Path $projectRoot "entry\build\$otherProduct"),
-  (Join-Path $projectRoot "build\outputs\$otherProduct")
-)) {
-  if (Test-Path -LiteralPath $staleProductPath) {
-    Remove-Item -LiteralPath $staleProductPath -Recurse -Force
+if (-not $Unsigned) {
+  $otherProduct = if ($Product -eq 'release') { 'default' } else { 'release' }
+  foreach ($staleProductPath in @(
+    (Join-Path $projectRoot "entry\build\$otherProduct"),
+    (Join-Path $projectRoot "build\outputs\$otherProduct")
+  )) {
+    if (Test-Path -LiteralPath $staleProductPath) {
+      Remove-Item -LiteralPath $staleProductPath -Recurse -Force
+    }
   }
-}
-if ($Product -eq 'release') {
-  $releaseAppOutputDir = Join-Path $projectRoot 'build\outputs\release'
-  if (Test-Path -LiteralPath $releaseAppOutputDir) {
-    Get-ChildItem -LiteralPath $releaseAppOutputDir -Filter '*.app' -File -ErrorAction SilentlyContinue |
-      Remove-Item -Force
+  if ($Product -eq 'release') {
+    $releaseAppOutputDir = Join-Path $projectRoot 'build\outputs\release'
+    if (Test-Path -LiteralPath $releaseAppOutputDir) {
+      Get-ChildItem -LiteralPath $releaseAppOutputDir -Filter '*.app' -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force
+    }
   }
 }
 
@@ -218,17 +229,10 @@ if (-not $haps) {
 
 $haps | ForEach-Object { Write-Host "Built: $($_.FullName)" }
 
-if ($Product -eq 'release') {
-  $appOutputDirectory = Join-Path $projectRoot "build\outputs\$Product"
-  $signedApps = @(Get-ChildItem -LiteralPath $appOutputDirectory -Filter '*-signed.app' -File -ErrorAction SilentlyContinue)
-  if ($signedApps.Count -eq 0) {
-    throw "Release build completed but no signed .app artifact was found under $appOutputDirectory"
-  }
-  $signedApps | ForEach-Object { Write-Host "Built APP: $($_.FullName)" }
-}
-
+$artifactChecks = @('-Product', $Product)
+if ($Unsigned) { $artifactChecks += '-Unsigned' }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass `
-  -File (Join-Path $PSScriptRoot 'verify-artifacts.ps1') -Product $Product
+  -File (Join-Path $PSScriptRoot 'verify-artifacts.ps1') @artifactChecks
 if ($LASTEXITCODE -ne 0) {
   throw "Artifact verification failed with exit code $LASTEXITCODE"
 }
@@ -239,6 +243,9 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
   throw "APMS symbol archive failed with exit code $LASTEXITCODE"
 }
+
+# Preserve both deliverables and leave signed outputs untouched.
+if ($Unsigned) { return }
 
 $signedHapPath = Join-Path $hapOutputDirectory 'entry-default-signed.hap'
 $unsignedHapPath = Join-Path $hapOutputDirectory 'entry-default-unsigned.hap'
