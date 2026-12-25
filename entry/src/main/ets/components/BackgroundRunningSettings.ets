@@ -1,3 +1,6 @@
+import { common } from '@kit.AbilityKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
+import { DesktopCloseMode, DesktopClosePreferences } from '../services/DesktopWindowController';
 import { ExperimentalBackgroundMode, ExperimentalBackgroundService } from '../services/ExperimentalBackgroundService';
 import { LightAppearance } from './LightAppearance';
 import { ResponsiveLayout } from './ResponsiveLayout';
@@ -21,6 +24,7 @@ export struct BackgroundRunningSettings {
   @Prop glowLevel: number = 3;
   @Prop canvasBackground: ResourceColor = $r('sys.color.background_secondary');
   @Prop groupBackground: ResourceColor = $r('sys.color.comp_background_primary');
+  @StorageLink('desktopCloseMode') closeMode: DesktopCloseMode = 'ask';
   @State pipEnabled: boolean = false;
   @State audioEnabled: boolean = false;
   @State downloadEnabled: boolean = false;
@@ -30,6 +34,10 @@ export struct BackgroundRunningSettings {
   private changed: () => void = () => this.refresh();
 
   aboutToAppear(): void {
+    if (deviceInfo.deviceType === '2in1') {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      this.closeMode = DesktopClosePreferences.load(context.filesDir);
+    }
     this.service.subscribe(this.changed);
     this.refresh();
   }
@@ -155,10 +163,43 @@ export struct BackgroundRunningSettings {
     .padding({ left: 16, right: 16, top: 14, bottom: 14 })
   }
 
+  private closeModeLabel(): Resource {
+    if (this.closeMode === 'minimize') return $r('app.string.desktop_minimize');
+    if (this.closeMode === 'exit') return $r('app.string.desktop_exit');
+    return $r('app.string.desktop_close_ask');
+  }
+
+  @Builder
+  private DesktopCloseSettings() {
+    Row({ space: 12 }) {
+      Text($r('app.string.desktop_close_setting'))
+        .fontSize(UiTokens.BODY_SIZE).fontColor($r('sys.color.font_primary')).layoutWeight(1)
+      Select([{ value: $r('app.string.desktop_close_ask') }, { value: $r('app.string.desktop_minimize') },
+        { value: $r('app.string.desktop_exit') }])
+        .id('desktop-close-mode').height(44)
+        .selected(this.closeMode === 'ask' ? 0 : (this.closeMode === 'minimize' ? 1 : 2))
+        .value(this.closeModeLabel())
+        .accessibilityText($r('app.string.desktop_close_setting'))
+        .onSelect((index: number) => {
+          const mode: DesktopCloseMode = index === 1 ? 'minimize' : (index === 2 ? 'exit' : 'ask');
+          const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+          if (!DesktopClosePreferences.save(context.filesDir, mode)) {
+            this.getUIContext().getPromptAction().showToast({ message: $r('app.string.desktop_preference_failed') });
+          }
+        })
+    }
+    .width('100%').padding({ left: 16, right: 12, top: 10, bottom: 10 })
+    .backgroundColor(this.groupBackground)
+    .borderRadius(UiTokens.CARD_RADIUS)
+  }
+
   build() {
     Scroll(this.contentScroller) {
       Column({ space: UiTokens.GROUP_GAP }) {
         this.BuiltInProtectionCard()
+        if (deviceInfo.deviceType === '2in1') {
+          this.DesktopCloseSettings()
+        }
 
         this.SectionHeader($r('app.string.background_running_experiments_header'))
 

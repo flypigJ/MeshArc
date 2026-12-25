@@ -17,7 +17,8 @@ import {
 } from '../services/PersonalizationPreferences';
 import { bundleManager, common, CompletionHandlerForAbilityStartCallback, Want } from '@kit.AbilityKit';
 import { BusinessError, deviceInfo, pasteboard } from '@kit.BasicServicesKit';
-import { LengthMetrics, window } from '@kit.ArkUI';
+import { ConfirmDialog, LengthMetrics, window } from '@kit.ArkUI';
+import { DesktopCloseChoice, DesktopWindowController } from '../services/DesktopWindowController';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
@@ -563,8 +564,10 @@ export struct BridgeStatus {
   private featureServiceLogSignature: string = '';
   private taildropPickerOpen: boolean = false;
   private peerDataSource: PeerDataSource = new PeerDataSource();
-  private appForegroundListener: () => void = () => this.handleAppForeground();
-  private appBackgroundListener: () => void = () => this.handleAppBackground();
+  private desktopWindow?: DesktopWindowController;
+  private desktopCloseDialog?: CustomDialogController;
+  private appForegroundListener: () => void = () => this.setAbilityVisibility(true);
+  private appBackgroundListener: () => void = () => this.setAbilityVisibility(false);
 
   private abilityContext(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -1111,6 +1114,7 @@ export struct BridgeStatus {
     this.dnsSearchDomainsInput = DnsSettingsStore.formatSearchDomains(customDns.searchDomains);
     this.dnsSettingsStatus = '';
     context.eventHub.on(APP_BACKGROUND_EVENT, this.appBackgroundListener);
+    this.attachDesktopWindow(context.filesDir);
     this.loadGlowLevel();
     this.loadAppearancePreferences();
     this.fakeMediaServiceOnline = false;
@@ -1175,6 +1179,10 @@ export struct BridgeStatus {
   }
 
   aboutToDisappear(): void {
+    this.desktopWindow?.detach();
+    this.desktopWindow = undefined;
+    this.desktopCloseDialog?.close();
+    this.desktopCloseDialog = undefined;
     this.contextGuideController?.close();
     this.contextGuideController = undefined;
     this.contextGuideVisible = false;
@@ -1225,6 +1233,57 @@ export struct BridgeStatus {
     this.flushNavigationMarginPreferences();
     this.clearLifecycleTimers();
     this.resetDiagnosticsMode();
+  }
+
+  private setAbilityVisibility(visible: boolean): void {
+    if (this.desktopWindow !== undefined) this.desktopWindow.onAbilityVisibility(visible);
+    else if (visible) this.handleAppForeground();
+    else this.handleAppBackground();
+  }
+
+  private attachDesktopWindow(filesDir: string): void {
+    if (deviceInfo.deviceType !== '2in1') return;
+    try {
+      const name: string | undefined = this.getUIContext().getWindowName();
+      if (!name) return;
+      const controller = new DesktopWindowController(window.findWindow(name), filesDir,
+        () => this.chooseDesktopCloseAction(),
+        (visible: boolean) => {
+          if (visible) this.handleAppForeground();
+          else this.handleAppBackground();
+        }, (message: Resource) => this.showToast(message));
+      controller.attach();
+      this.desktopWindow = controller;
+    } catch (_error) {
+      // Leave normal system close behavior intact if the host window is gone.
+    }
+  }
+
+  private chooseDesktopCloseAction(): Promise<DesktopCloseChoice> {
+    return new Promise<DesktopCloseChoice>((resolve) => {
+      let remember: boolean = false;
+      const close = new CustomDialogController({
+        builder: ConfirmDialog({
+          title: $r('app.string.desktop_close_title'),
+          content: $r('app.string.desktop_close_hint'),
+          checkTips: $r('app.string.desktop_remember'),
+          isChecked: false,
+          onCheckedChange: (checked: boolean) => { remember = checked; },
+          primaryButton: { value: $r('app.string.desktop_minimize'),
+            action: () => resolve({ mode: 'minimize', remember: remember }) },
+          secondaryButton: { value: $r('app.string.desktop_exit'),
+            action: () => resolve({ mode: 'exit', remember: remember }) }
+        }),
+        alignment: DialogAlignment.Center,
+        autoCancel: true,
+        onDidDisappear: () => {
+          if (this.desktopCloseDialog === close) this.desktopCloseDialog = undefined;
+          resolve({ mode: 'ask', remember: false });
+        }
+      });
+      this.desktopCloseDialog = close;
+      close.open();
+    });
   }
 
   private handleAppForeground(): void {

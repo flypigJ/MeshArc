@@ -1,5 +1,15 @@
 {
   "string": [
+    {"name": "desktop_close_title", "value": "Close the MeshArc window?"},
+    {"name": "desktop_close_hint", "value": "Minimize to restore the window from the Dock later. Change this choice under Settings > Background running."},
+    {"name": "desktop_minimize", "value": "Minimize"},
+    {"name": "desktop_exit", "value": "Exit app"},
+    {"name": "desktop_remember", "value": "Remember my choice"},
+    {"name": "desktop_close_setting", "value": "When closing the window"},
+    {"name": "desktop_close_ask", "value": "Ask every time"},
+    {"name": "desktop_minimize_failed", "value": "Could not minimize. The window is still open."},
+    {"name": "desktop_preference_failed", "value": "Could not save this choice."},
+    {"name": "desktop_prompt_failed", "value": "Could not open the dialog. Try again or exit from the Dock."},
     {"name": "path_target_auto", "value": "Automatic · up to 3 devices"},
     {"name": "path_target_label", "value": "Device to test"},
     {"name": "path_target_missing", "value": "Device unavailable. Choose an online device."},

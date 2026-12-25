@@ -122,11 +122,13 @@ function createSettingsHarness(f) {
     .replace(/@Component\r?\n/, '')
     .replace('export struct BackgroundRunningSettings', 'class BackgroundRunningSettings')
     .replace(/@Prop\s+/g, '')
+    .replace(/@StorageLink\('[^']+'\)\s+/g, '')
     .replace(/@State\s+/g, '') + '\n}';
   const logicJs = stripTypeScriptTypes(logicTs);
   const rendered = { pip: false, audio: false, download: false };
   const box = {
     ExperimentalBackgroundService: { instance: () => f.service },
+    deviceInfo: { deviceType: 'phone' },
     Scroller: class {},
     $r: () => ({})
   };

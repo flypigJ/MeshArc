@@ -1,5 +1,15 @@
 {
   "string": [
+    {"name": "desktop_close_title", "value": "关闭 MeshArc 窗口？"},
+    {"name": "desktop_close_hint", "value": "最小化后，可从快捷栏恢复窗口。你可以在“设置 > 后台运行”中更改选择。"},
+    {"name": "desktop_minimize", "value": "最小化"},
+    {"name": "desktop_exit", "value": "退出应用"},
+    {"name": "desktop_remember", "value": "记住选择"},
+    {"name": "desktop_close_setting", "value": "关闭窗口时"},
+    {"name": "desktop_close_ask", "value": "每次询问"},
+    {"name": "desktop_minimize_failed", "value": "最小化失败，已保留当前窗口。"},
+    {"name": "desktop_preference_failed", "value": "无法保存此选择。"},
+    {"name": "desktop_prompt_failed", "value": "无法打开确认框，请重试或从快捷栏退出。"},
     {"name": "path_target_auto", "value": "自动选择（最多 3 台）"},
     {"name": "path_target_label", "value": "选择要探测的设备"},
     {"name": "path_target_missing", "value": "设备不可用，请重新选择在线设备。"},
