@@ -26,6 +26,7 @@ function fixture() {
   Object.assign(c,{context:{filesDir:'/files'},vpnConnection:f.old,tunFd:7,dnsSystemPlan:plan(),
     dnsBaseFingerprint:JSON.stringify({networkId:1,resolvers:['192.0.2.53']}),nextDnsBaseRefreshMs:0,
     destroying:false,explicitStopRequested:false,backendStopInFlight:false,dnsRebuildInFlight:false,dnsBaseRefreshInFlight:false,
+    peerConnectivitySlots: new Set(),
     dnsRebuildPolicy:new box.Policy(),dnsObserver:{stop:()=>f.trace.push('observer-stop')},networkMonitor:{stop:()=>f.trace.push('monitor-stop')},
     startupIntentAllowed:()=>f.wanted,writeCurrentStatusHeartbeat:()=>f.statuses.push(c.currentVisibleStatus),writeDnsSystemStatus:(state,applied)=>f.statuses.push({state,applied}),
     recordDiagnosticEvent:(event,phase,code)=>f.trace.push([event,phase,code]),
@@ -88,6 +89,19 @@ test('non-draining probe waits before destroy and keeps existing live TUN intact
   assert.equal(f.owner.tunFd,7);
   assert.equal(f.owner.dnsSystemPlan,initialPlan);
   assert.deepEqual(f.statuses.at(-1),{state:'reconnect_required',applied:true});
+});
+test('a DNS rebuild waits for every active peer probe slot before replacing the TUN', async () => {
+  const f = fixture(), slots = f.owner.peerConnectivitySlots;
+  slots.add(0);
+  slots.add(2);
+  f.onTimer = () => slots.delete(f.timers === 1 ? 0 : 2);
+  f.old.destroy = async () => {
+    assert.equal(slots.size, 0);
+    await f.pause('destroy');
+  };
+  await f.owner.rebuildDnsVpn(plan('a', 'new.test'));
+  assert.equal(f.timers, 2);
+  assert.ok(f.trace.includes('start'));
 });
 test('a completed old request drains first and then executes destroy -> stop -> start',async()=>{
   const f=fixture();let drainedBeforeDestroy=false;

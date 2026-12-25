@@ -1,4 +1,5 @@
 import { AccountProfiles } from '../services/AccountProfiles';
+import { VPN_BUNDLE_NAME as BUNDLE_NAME, VpnApplicationPolicy, VpnApplicationStore } from '../services/VpnApplicationPolicy';
 import { VpnAutoRecovery } from '../services/VpnAutoRecovery';
 import { PathDiagnosticService } from '../services/PathDiagnosticService';
 import { AbilityConstant, Want } from '@kit.AbilityKit';
@@ -108,7 +109,6 @@ import {
 
 const DOMAIN = 0x0000;
 const TAG = 'TailscaleVpn';
-const BUNDLE_NAME = 'io.github.tailscaleohos';
 const VPN_EXISTS_ERROR_CODE: number = 2203002;
 const VPN_DESTROY_SETTLE_MS: number = 300;
 const VPN_REPLACE_APPROVAL_POLL_INTERVAL_MS: number = 200;
@@ -458,6 +458,15 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
       this.recordDiagnosticEvent('vpn_control_server_missing', 'preflight');
       return;
     }
+    let applicationPolicy: VpnApplicationPolicy;
+    try {
+      const scope: string = AccountProfiles.cacheRoot(this.context.filesDir, this.context.filesDir,
+        this.serverControlURL, this.serverProfileId);
+      applicationPolicy = VpnApplicationStore.load(scope);
+    } catch (_error) {
+      this.writeStatus('FAILED | VPN application list unavailable');
+      return;
+    }
     if (!this.dnsInternalRebuild && this.tunFd < 0 && await VpnAutoRecovery.systemVpnPresent()) {
       if (await this.stopCancelledStartup(startupConnection)) return;
       this.recordDiagnosticEvent('vpn_conflict', 'create', VPN_EXISTS_ERROR_CODE);
@@ -688,9 +697,13 @@ export default class TailscaleVpnExtensionAbility extends VpnExtensionAbility {
           isIPv4Accepted: true,
           isIPv6Accepted: configParts[1].length > 0,
           isInternal: true,
-          isBlocking: false,
-          blockedApplications: [BUNDLE_NAME]
+          isBlocking: false
         };
+        if (applicationPolicy.mode === 'only') {
+          config.trustedApplications = applicationPolicy.bundles.slice();
+        } else {
+          config.blockedApplications = [BUNDLE_NAME].concat(applicationPolicy.bundles);
+        }
         backendReady = true;
       }
     }

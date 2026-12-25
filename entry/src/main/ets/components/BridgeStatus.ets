@@ -1,4 +1,5 @@
 import { BackgroundRunningSettings } from './BackgroundRunningSettings';
+import { VpnApplicationPanel } from './VpnApplicationPanel';
 import { PortForwardSettings } from './PortForwardSettings';
 import { PortForwardService } from '../services/PortForwardService';
 import { FeedbackEmailGateway } from '../services/FeedbackEmailGateway';
@@ -3750,6 +3751,7 @@ export struct BridgeStatus {
     if (this.hasConnectionProblem()) {
       if (this.backendStatus.includes('backend startup timeout')) return $r('app.string.backend_start_timeout');
       if (this.vpnStatus.includes('VPN startup timeout')) return $r('app.string.vpn_start_timeout');
+      if (this.vpnStatus.includes('VPN application list unavailable')) return $r('app.string.vpn_apps_unavailable');
       if (this.vpnStatus.includes('code=2203002')) {
         return $r('app.string.description_vpn_conflict_problem');
       }
@@ -10565,6 +10567,15 @@ export struct BridgeStatus {
       Column({ space: 14 }) {
         this.SettingsGroupHeader($r('app.string.settings_network_preferences_title'))
         this.NetworkSettingsPanel()
+        if (this.controlServerConfirmed && this.accountProfileId.length > 0) {
+          this.SettingsGroupHeader($r('app.string.vpn_apps_title'))
+          VpnApplicationPanel({
+            scope: this.controlServerURL + '\n' + this.accountProfileId,
+            editable: this.isAuthenticated() && !this.isConnected() && !this.isConnecting() && !this.disconnectInProgress,
+            cardColor: this.groupBackground(),
+            resolveRoot: (): string => this.serverFilesRoot()
+          })
+        }
         this.SettingsGroupHeader($r('app.string.settings_dns_title'))
         this.CustomDnsPanel()
         this.ContextGuideAction($r('app.string.feature_guide_subnet_help'), 'subnet', 'network-subnet-help')

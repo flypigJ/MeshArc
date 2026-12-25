@@ -193,7 +193,8 @@ test('createProbeTun degrades gracefully to a running VPN tunnel when PhysicalDn
     BUNDLE_NAME: 'io.github.tailscaleohos', DOMAIN: 0, TAG: 'Test', VPN_EXISTS_ERROR_CODE: 2203002,
     ControlServerConfig: { load: () => ({ confirmed: true, controlURL: 'https://controlplane.tailscale.com' }) },
     ControlServerPresets: { ensure: () => ({ servers: [] }) },
-    AccountProfiles: { token: () => 'default:0' },
+    AccountProfiles: { token: () => 'default:0', cacheRoot: dir => dir },
+    VpnApplicationStore: { load: () => ({ mode: 'default', bundles: [] }) },
     VpnAutoRecovery: { systemVpnPresent: async () => false },
     TailnetDnsPreferences: { enabled: () => true },
     DnsSettingsStore: {
@@ -281,7 +282,8 @@ test('createProbeTun degrades gracefully when PhysicalDnsService.read throws', a
     BUNDLE_NAME: 'io.github.tailscaleohos', DOMAIN: 0, TAG: 'Test', VPN_EXISTS_ERROR_CODE: 2203002,
     ControlServerConfig: { load: () => ({ confirmed: true, controlURL: 'https://controlplane.tailscale.com' }) },
     ControlServerPresets: { ensure: () => ({ servers: [] }) },
-    AccountProfiles: { token: () => 'default:0' },
+    AccountProfiles: { token: () => 'default:0', cacheRoot: dir => dir },
+    VpnApplicationStore: { load: () => ({ mode: 'default', bundles: [] }) },
     VpnAutoRecovery: { systemVpnPresent: async () => false },
     TailnetDnsPreferences: { enabled: () => true },
     DnsSettingsStore: {

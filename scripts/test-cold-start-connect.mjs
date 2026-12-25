@@ -561,7 +561,8 @@ test('non-MagicDNS startup rebuilds TUN once when live route/IP config changed w
     VPN_CONNECT_CONFIG_TTL_MS: 15000,
     ControlServerConfig: { load: () => ({ confirmed: true, controlURL: 'https://controlplane.tailscale.com' }) },
     ControlServerPresets: { ensure: () => ({ servers: [] }) },
-    AccountProfiles: { token: () => 'default:0' },
+    AccountProfiles: { token: () => 'default:0', cacheRoot: dir => dir },
+    VpnApplicationStore: { load: () => ({ mode: 'default', bundles: [] }) },
     TailnetDnsPreferences: { enabled: () => false },
     DnsSettingsStore: {
       load: () => ({ enabled: false, primary: '', secondary: '', searchDomains: [] }),
@@ -738,7 +739,8 @@ test('route-mismatch rebuild resets dnsInternalRebuild on destroy throw or cance
       VPN_CONNECT_CONFIG_TTL_MS: 15000,
       ControlServerConfig: { load: () => ({ confirmed: true, controlURL: 'https://controlplane.tailscale.com' }) },
       ControlServerPresets: { ensure: () => ({ servers: [] }) },
-      AccountProfiles: { token: () => 'default:0' },
+      AccountProfiles: { token: () => 'default:0', cacheRoot: dir => dir },
+      VpnApplicationStore: { load: () => ({ mode: 'default', bundles: [] }) },
       TailnetDnsPreferences: { enabled: () => false },
       DnsSettingsStore: {
         load: () => ({ enabled: false, primary: '', secondary: '', searchDomains: [] }),

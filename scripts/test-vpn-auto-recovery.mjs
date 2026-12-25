@@ -741,11 +741,16 @@ function extensionFixture() {
   f.dnsEnabled = false; f.dnsReads = 0; f.dnsMismatch = false; f.dnsStatus = [];
   f.profileToken = 'default:0'; f.nativeRoots = [];
   f.pause = async name => { f.trace.push(name); const gate = f.gates.get(name); if (gate) await gate.promise; };
+  f.sandbox.fileIo.accessSync = path => f.files.has(path);
+  vm.runInNewContext(clean(readEtsSource('services/VpnApplicationPolicy')), f.sandbox);
   Object.assign(f.sandbox, {
-    BUNDLE_NAME: 'test', DOMAIN: 1, TAG: 'test', VPN_EXISTS_ERROR_CODE: 2203002, VPN_DNS_PLAN_RETRY_DELAY_MS: 30000,
+    BUNDLE_NAME: 'io.github.tailscaleohos', DOMAIN: 1, TAG: 'test', VPN_EXISTS_ERROR_CODE: 2203002, VPN_DNS_PLAN_RETRY_DELAY_MS: 30000,
     ControlServerConfig: { load: () => ({ confirmed: true, controlURL: 'https://test.invalid' }) },
     ControlServerPresets: { ensure: () => ({ servers: [] }) },
-    AccountProfiles: { token: () => f.profileToken },
+    AccountProfiles: {
+      token: () => f.profileToken,
+      cacheRoot: (dir, base, url, profile) => base + '/' + profile
+    },
     TailnetDnsPreferences: { enabled: () => f.dnsEnabled },
     DnsSettingsStore: {
       load: () => ({ enabled: !!f.customDnsEnabled, primary: '2001:db8::53', secondary: '', searchDomains: ['corp.test'] }),
@@ -803,6 +808,40 @@ function extensionFixture() {
   f.e = e;
   return f;
 }
+
+for (const [mode, bundles, trusted, blocked] of [
+  ['default', [], undefined, ['io.github.tailscaleohos']],
+  ['only', ['com.example.reader'], ['com.example.reader'], undefined],
+  ['exclude', ['com.example.reader'], undefined, ['io.github.tailscaleohos', 'com.example.reader']]
+]) {
+  test('TUN creation restores ' + mode + ' policy from this profile before and after DNS rebuild', async () => {
+    for (const rebuilding of [false, true]) {
+      const f = extensionFixture();
+      f.e.dnsInternalRebuild = rebuilding;
+      f.files.set('/files/default/vpn-application-policy.json', JSON.stringify({ mode, bundles }));
+      f.files.set('/files/other/vpn-application-policy.json', '{"mode":"only","bundles":["com.other.app"]}');
+      let config;
+      f.e.createTunWithConflictReplacement = async input => { config = JSON.parse(JSON.stringify(input)); return 7; };
+      await f.e.createProbeTun();
+      assert.deepEqual(config.trustedApplications, trusted);
+      assert.deepEqual(config.blockedApplications, blocked);
+      assert.ok(f.trace.includes('protect'));
+      assert.equal(JSON.stringify([f.statuses, f.events]).includes('com.example.reader'), false);
+    }
+  });
+}
+
+test('a damaged or empty inclusion list fails before TUN creation without widening app coverage', async () => {
+  for (const raw of ['{', '{"mode":"only","bundles":[]}', '{"mode":"only","bundles":["io.github.tailscaleohos"]}']) {
+    const f = extensionFixture();
+    f.files.set('/files/default/vpn-application-policy.json', raw);
+    await f.e.createProbeTun();
+    assert.equal(f.statuses.at(-1), 'FAILED | VPN application list unavailable');
+    assert.equal(f.trace.includes('create'), false);
+    assert.equal(f.trace.includes('handoff'), false);
+  }
+});
+
 test('DNS-on compiles before TUN creation and verifies the new engine before marking applied', async () => {
   const f = extensionFixture(); f.dnsEnabled = true;
   await f.e.createProbeTun();
