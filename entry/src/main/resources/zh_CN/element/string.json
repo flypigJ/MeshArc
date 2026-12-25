@@ -1,5 +1,37 @@
 {
   "string": [
+    {"name": "signin_setup_title", "value": "连接你的设备"},
+    {"name": "signin_setup_hint", "value": "使用 Tailscale 或自建的 Headscale 服务器。\n确认前不会联网。"},
+    {"name": "signin_server_title", "value": "选择控制服务器"},
+    {"name": "signin_server_hint", "value": "输入管理员提供的服务器地址。"},
+    {"name": "signin_server_default", "value": "恢复 Tailscale 默认地址"},
+    {"name": "signin_server_confirm", "value": "确认并继续"},
+    {"name": "signin_server_custom", "value": "自建服务器"},
+    {"name": "signin_change_server", "value": "更改服务器"},
+    {"name": "signin_ready_title", "value": "登录你的网络"},
+    {"name": "signin_ready_hint", "value": "在系统浏览器中完成授权后，返回 MeshArc。"},
+    {"name": "signin_open_browser", "value": "使用浏览器登录"},
+    {"name": "signin_wait_title", "value": "等待浏览器授权"},
+    {"name": "signin_wait_hint", "value": "请在浏览器中完成登录，返回后会自动更新。"},
+    {"name": "signin_check_title", "value": "正在确认账号"},
+    {"name": "signin_retry_title", "value": "暂时无法确认账号状态"},
+    {"name": "signin_retry_hint", "value": "请检查网络或服务器地址，然后重试。"},
+    {"name": "signin_retry_login", "value": "重新登录"},
+    {"name": "signin_browser_error", "value": "无法打开浏览器，请检查默认浏览器后重试。"},
+    {"name": "signin_timeout_error", "value": "登录页响应超时，请检查网络后重试。"},
+    {"name": "signin_login_error", "value": "无法打开登录页，请检查服务器地址后重试。"},
+    {"name": "signin_key_title", "value": "使用设备密钥登录"},
+    {"name": "signin_key_hint", "value": "核对服务器地址后，输入管理员提供的设备密钥。"},
+    {"name": "signin_approval_title", "value": "等待管理员批准"},
+    {"name": "signin_preview", "value": "模拟退出登录"},
+    {"name": "signin_preview_hint", "value": "仅预览，不会退出账号"},
+    {"name": "signin_preview_setup", "value": "首次启动"},
+    {"name": "signin_preview_ready", "value": "未登录"},
+    {"name": "signin_preview_key", "value": "设备密钥"},
+    {"name": "signin_preview_browser", "value": "浏览器授权"},
+    {"name": "signin_preview_failed", "value": "登录失败"},
+    {"name": "signin_preview_retry", "value": "连接失败"},
+    {"name": "signin_preview_check", "value": "确认账号中"},
     {"name": "peer_pin", "value": "置顶"},
     {"name": "peer_unpin", "value": "取消置顶"},
     {"name": "peer_pinned", "value": "已置顶"},
@@ -87,7 +119,7 @@
       "name": "auth_key_loading"
     },
     {
-      "value": "使用 Auth key 登录",
+      "value": "使用设备密钥登录",
       "name": "auth_key_login_action"
     },
     {
@@ -1404,7 +1436,7 @@
     },
     {
       "name": "login_loading",
-      "value": "正在加载登录，请稍等"
+      "value": "正在打开登录页…"
     },
     {
       "name": "login_browser_prompt",
@@ -1864,7 +1896,7 @@
     },
     {
       "name": "control_server_save",
-      "value": "确认后端服务器"
+      "value": "确认服务器"
     },
     {
       "name": "control_server_http_risk_title",

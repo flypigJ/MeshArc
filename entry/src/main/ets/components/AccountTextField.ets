@@ -6,6 +6,7 @@ export struct AccountTextField {
   @Prop placeholder: ResourceStr = '';
   @Prop inputEnabled: boolean = true;
   @Prop password: boolean = false;
+  @Prop inputFontSize: number = 13;
   @State private focused: boolean = false;
   onEdited: () => void = () => {};
 
@@ -19,7 +20,7 @@ export struct AccountTextField {
       .width('100%')
       .height(48)
       .padding({ left: 12, right: 12 })
-      .fontSize(13)
+      .fontSize(this.inputFontSize)
       .fontColor($r('sys.color.font_primary'))
       .placeholderColor($r('sys.color.font_secondary'))
       .backgroundColor($r('sys.color.comp_background_tertiary'))

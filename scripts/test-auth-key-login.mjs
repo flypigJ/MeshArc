@@ -184,14 +184,51 @@ test('diagnostics redact bare Tailscale credentials and named custom-server keys
   }
 });
 
+test('login presents one step, with confirmation, recovery and pending authorization ahead of login', () => {
+  const layer = {};
+  loadEtsModules(['components/SignInPresentation'], layer);
+  const state = { confirmed: true, editing: false, switching: false, loginRequired: false,
+    loginBusy: false, browserOpened: false, keyVisible: false, needsApproval: false, retryAvailable: false };
+  const cases = [
+    [{}, 'checking'],
+    [{ confirmed: false, loginRequired: true }, 'confirm'],
+    [{ confirmed: false, editing: true }, 'edit'],
+    [{ loginRequired: true, editing: true, switching: true }, 'switching'],
+    [{ loginRequired: true, loginBusy: true }, 'opening'],
+    [{ loginRequired: true, loginBusy: true, browserOpened: true }, 'browser'],
+    [{ loginRequired: true, keyVisible: true, loginBusy: true }, 'key'],
+    [{ loginRequired: true, needsApproval: true }, 'approval'],
+    [{ retryAvailable: true }, 'retry'],
+    [{ loginRequired: true }, 'ready']
+  ];
+  for (const [fields, expected] of cases) {
+    assert.equal(layer.signInStep({ ...state, ...fields }), expected);
+  }
+  assert.equal(layer.signInFailure('FAILED | secure browser handoff'), 'browser');
+  assert.equal(layer.signInFailure('FAILED | login URL | timed out'), 'timeout');
+  assert.equal(layer.signInFailure('FAILED | private.example.net/secret'), 'login');
+  assert.equal(layer.signInFailure('Secure Login Pending'), 'none');
+});
+
+test('preview uses separate drafts, the real panel and no production operations', () => {
+  const sample = readEtsSource('components/SignInPreview');
+  assert.match(sample, /SignInPanel\(\{/);
+  assert.match(sample, /authKeyInput: \$sampleKey/);
+  assert.match(sample, /sampleKeyOnly: true/);
+  assert.doesNotMatch(sample, /VpnSessionController|authKeyInput: \$authKeyInput|accountDiagnosticsGateway|fileIo|resetControlServer|openSecureLogin|startAbility/);
+  assert.match(shell, /if \(BuildProfile\.DEBUG\) \{\s+this\.StandardActionButton\(\$r\('app\.string\.signin_preview'\)/);
+});
+
 test('native password field and bilingual resource keys are wired without persistence', () => {
-  const form = shell.slice(shell.indexOf('  private AuthKeyLoginForm()'), shell.indexOf('  private AccountDetailRow('));
+  const panel = read('entry/src/main/ets/components/SignInPanel.ets');
+  const form = panel.slice(panel.indexOf('  private AuthKeyLoginForm()'), panel.indexOf('  private LoginActions()'));
+  assert.match(shell, /authKeyInput: \$authKeyInput/);
   const field = read('entry/src/main/ets/components/AccountTextField.ets');
   assert.match(form, /password: true/); assert.match(form, /value: \$authKeyInput/);
   assert.match(field, /this.password \? InputType.Password : InputType.Normal/);
   assert.match(field, /enableAutoFill\(false\)/);
   assert.match(field, /this.password \? CopyOptions.None : CopyOptions.LocalDevice/);
-  const refs = [...shell.matchAll(/app\.string\.(auth_key_\w+)/g)].map(match => match[1]);
+  const refs = [...(shell + panel).matchAll(/app\.string\.((?:auth_key|signin)_\w+)/g)].map(match => match[1]);
   for (const locale of ['base', 'zh_CN']) {
     const strings = JSON.parse(read(`entry/src/main/resources/${locale}/element/string.json`)).string;
     const names = strings.map(item => item.name);

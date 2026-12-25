@@ -89,6 +89,9 @@ import { LightAppearance } from './LightAppearance';
 import { DeviceDetailSheet } from './DeviceDetailSheet';
 import { NativeSettingsNavigation } from './NativeSettingsNavigation';
 import { AccountTextField } from './AccountTextField';
+import { SignInActions, SignInPanel } from './SignInPanel';
+import { signInFailure, signInStep, SignInStep } from './SignInPresentation';
+import { SignInPreview } from './SignInPreview';
 import { ControlServerPresets, ControlServerPreset, ControlServerPresetCatalog } from '../services/ControlServerPresets';
 import { FeatureSetupGuide, FeatureSetupDialog } from './FeatureSetupGuide';
 import { transferGuideNotice } from '../services/FeatureGuideEntryRules';
@@ -298,6 +301,7 @@ export struct BridgeStatus {
   @State diagnosticReportStatus: string = '';
   @State diagnosticReportInProgress: boolean = false;
   @State standaloneDiagnosticsVisible: boolean = false;
+  @State private signInPreviewVisible: boolean = false;
   @State tailnetDnsEnabled: boolean = true;
   @State dnsSettingsEnabled: boolean = false;
   @State dnsPrimaryInput: string = '';
@@ -403,10 +407,9 @@ export struct BridgeStatus {
   @State controlServerInput: string = DEFAULT_CONTROL_SERVER_URL;
   @State controlServerConfirmed: boolean = false;
   @State controlServerStatus: string = '';
-  @State controlServerEditorVisible: boolean = true;
+  @State controlServerEditorVisible: boolean = false;
   @State controlServerPresets: ControlServerPreset[] = [];
   @State controlServerSwitching: boolean = false;
-  @State controlServerTipMessage: string = '';
   @State diagnosticActionStatus: string = '';
   @State diagnosticActionInProgress: boolean = false;
   @State glowLevel: number = 3;
@@ -1072,6 +1075,7 @@ export struct BridgeStatus {
     AppStorage.setOrCreate('taildriveFilesTabActive', this.activeNavigationId === 'files');
     this.appShellReady = true;
     this.standaloneDiagnosticsVisible = false;
+    this.signInPreviewVisible = false;
     this.diagnosticReportInProgress = false;
     this.pathDiagnosticBusy = false;
     this.connectionDetailsVisible = false;
@@ -1145,7 +1149,6 @@ export struct BridgeStatus {
           // The extension also refuses to restore its backend without a confirmed server.
         });
       }
-      this.scheduleLifecycleTask(() => this.showControlServerTip(), 800);
     } else if (!vpnIsLive) {
       this.startBackend();
       this.scheduleLifecycleTask(() => this.refreshBackendStatus(), 1500);
@@ -1416,9 +1419,7 @@ export struct BridgeStatus {
     const catalog: ControlServerPresetCatalog | undefined = ControlServerPresets.ensure(context.filesDir, settings.controlURL);
     this.controlServerPresets = catalog?.servers ?? [];
     this.loadAccountProfiles();
-    this.controlServerEditorVisible = !settings.confirmed;
-    this.controlServerTipMessage = context.resourceManager.getStringSync(
-      $r('app.string.control_server_first_run_tip').id);
+    this.controlServerEditorVisible = false;
     this.controlServerStatus = '';
     const requestGeneration: number = this.settingsRequestGuard.begin();
     this.settingsPreferencesGateway.loadConnectedHomeLayout(context)
@@ -1773,17 +1774,11 @@ export struct BridgeStatus {
     this.recordDiagnosticEvent('feedback_email_unavailable', 'compose', code);
   }
 
-  private showControlServerTip(): void {
-    if (this.controlServerConfirmed) {
-      return;
-    }
-    this.showToast(this.controlServerTipMessage);
-    this.recordDiagnosticEvent('control_server_tip_shown', 'first_run');
-  }
-
   private openControlServerSettings(): void {
     this.navigateToTab(3);
-    this.showToast($r('app.string.control_server_required_to_connect'));
+    this.scheduleLifecycleTask(() => {
+      if (this.activeNavigationId === 'settings') this.openSettingsDetail('account');
+    }, 100);
   }
 
   private loadNavigationPreferences(context: common.UIAbilityContext): void {
@@ -2069,6 +2064,9 @@ export struct BridgeStatus {
   }
 
   private toggleControlServerEditor(): void {
+    if (!this.canSwitchControlServer()) return;
+    this.controlServerInput = this.controlServerURL;
+    this.controlServerStatus = '';
     const visible: boolean = !this.controlServerEditorVisible;
     this.controlServerEditorVisible = visible;
     this.recordDiagnosticEvent(visible ? 'control_server_editor_opened' :
@@ -2226,11 +2224,6 @@ export struct BridgeStatus {
     return this.accountProfiles.map((profile: AccountProfile, index: number): SelectOption => ({
       value: this.accountProfileLabel(profile, index)
     }));
-  }
-
-  private activeAccountProfileLabel(): string {
-    const index: number = this.accountProfiles.findIndex((item: AccountProfile) => item.id === this.accountProfileId);
-    return index >= 0 ? this.accountProfileLabel(this.accountProfiles[index], index) : '';
   }
 
   private stopWaitingForAccountLogin(): void {
@@ -3047,11 +3040,6 @@ export struct BridgeStatus {
 
   private isBackendLoading(): boolean {
     return this.vpnSessionController.isBackendLoading();
-  }
-
-  private accountStatusPending(): boolean {
-    return this.controlServerConfirmed && !this.isAuthenticated() && !this.needsLogin() &&
-      !this.loginInProgress && !this.authKeyLoginVisible;
   }
 
   private connectionActionText(): Resource {
@@ -6167,31 +6155,6 @@ export struct BridgeStatus {
   }
 
   @Builder
-  private DevicesSignedOutPanel() {
-    Column({ space: 12 }) {
-      this.SectionHeader($r('app.string.devices_title'), '')
-      Column() {
-        Text(this.accountStatusPending() ? this.connectionDescription() : $r('app.string.account_profile_unavailable'))
-          .fontSize(14)
-          .fontColor($r('sys.color.font_secondary'))
-        if (this.vpnSessionController.canRetryBackendStartup()) {
-          Button($r('app.string.backend_start_retry'))
-            .margin({ top: 12 }).onClick(() => this.runConnectionAction())
-        }
-      }
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .width('100%')
-      .constraintSize({ minHeight: 112 })
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 160 })
-    .padding(16)
-    .backgroundColor(this.groupBackground())
-    .borderRadius(UiTokens.CARD_RADIUS)
-  }
-
-  @Builder
   private DeviceStatusNotice(label: ResourceStr, error: boolean) {
     Text(label)
       .fontSize(UiTokens.BADGE_SIZE)
@@ -7848,289 +7811,102 @@ export struct BridgeStatus {
     .width('100%')
   }
 
+  private showSignInPanel(): boolean {
+    return !this.diagnosticDeviceListVerificationEnabled && !this.isAuthenticated() &&
+      !this.isConnected() && !this.isConnecting() && !this.disconnectInProgress;
+  }
+
+  private signInPhase(): SignInStep {
+    return signInStep({
+      confirmed: this.controlServerConfirmed,
+      editing: this.controlServerEditorVisible,
+      switching: this.controlServerSwitching,
+      loginRequired: this.needsLogin(),
+      loginBusy: this.loginInProgress,
+      browserOpened: this.loginHandoffStatus === 'Secure login page opened',
+      keyVisible: this.authKeyLoginVisible,
+      needsApproval: this.deviceNeedsApproval() || this.authKeyStatus === 'needs_approval',
+      retryAvailable: this.vpnSessionController.canRetryBackendStartup()
+    });
+  }
+
+  private readonly signInActions: SignInActions = {
+    editServer: () => this.toggleControlServerEditor(),
+    clearServerError: () => { this.controlServerStatus = ''; },
+    saveServer: () => this.saveControlServer(),
+    pickServer: (index: number) => this.selectControlServerPreset(index),
+    pickAccount: (index: number) => {
+      if (index >= 0 && index < this.accountProfiles.length) {
+        this.persistAccountProfile(this.accountProfiles[index].id);
+      }
+    },
+    addAccount: () => this.persistAccountProfile('', true),
+    openBrowser: () => this.openSecureLogin(),
+    stopWaiting: () => this.stopWaitingForAccountLogin(),
+    toggleKey: () => this.toggleAuthKeyLogin(),
+    clearKeyError: () => { this.authKeyStatus = ''; },
+    submitKey: () => { void this.submitAuthKeyLogin(); },
+    retry: () => this.runConnectionAction()
+  };
+
+  @Builder
+  private SignInContent() {
+    SignInPanel({
+      step: this.signInPhase(),
+      server: this.controlServerURL,
+      serverInput: $controlServerInput,
+      serverOptions: this.controlServerPresetOptions(),
+      serverIndex: this.selectedControlServerPreset(),
+      serverError: this.controlServerStatus.length > 0 && this.controlServerStatus !== 'saved' ?
+        this.controlServerStatusText() : '',
+      accounts: this.accountProfileOptions(),
+      accountIndex: Math.max(0, this.accountProfiles.findIndex((item: AccountProfile) =>
+        item.id === this.accountProfileId)),
+      accountFailed: this.accountProfileStatus === 'failed',
+      canSwitch: this.canSwitchControlServer(),
+      loginBusy: this.loginInProgress,
+      loginPrompt: this.loginPrompt,
+      failure: signInFailure(this.loginHandoffStatus),
+      authKeyInput: $authKeyInput,
+      solidBackground: this.appBackgroundActive(),
+      keyNotice: this.authKeyStatus.length > 0 && this.authKeyStatus !== 'loading' ? this.authKeyStatusText() : '',
+      compact: this.layoutHeight < 560,
+      glowLevel: this.glowLevel,
+      actions: this.signInActions
+    })
+  }
+
   @Builder
   private AccountPanel() {
     Column({ space: 6 }) {
-      if (!this.isAuthenticated() && !this.isConnected() && !this.isConnecting() &&
-        !this.connectInProgress && !this.disconnectInProgress) {
-      Row({ space: 8 }) {
-        Select(this.controlServerPresetOptions())
-          .id('control-server-presets')
-          .selected(this.selectedControlServerPreset())
-          .value(this.controlServerURL === DEFAULT_CONTROL_SERVER_URL ? 'Tailscale' : this.controlServerURL)
-          .layoutWeight(1)
-          .enabled(this.canSwitchControlServer())
-          .systemMaterial(LightAppearance.control(this.glowLevel))
-          .menuSystemMaterial(LightAppearance.menu(this.glowLevel))
-          .onSelect((index: number) => this.selectControlServerPreset(index))
-        Button($r('app.string.control_server_manage'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .height(40).fontSize(14)
-          .border({ radius: 10, width: 0.5, color: $r('sys.color.comp_divider') })
-          .id('control-server-manage')
-          .enabled(this.canSwitchControlServer())
-          .onClick(() => this.toggleControlServerEditor())
-      }
-      .width('100%')
-      Row({ space: 8 }) {
-        Select(this.accountProfileOptions())
-          .id('account-profile-select')
-          .selected(Math.max(0, this.accountProfiles.findIndex((item: AccountProfile) => item.id === this.accountProfileId)))
-          .value(this.activeAccountProfileLabel())
-          .layoutWeight(1)
-          .enabled(this.canSwitchControlServer() && this.controlServerConfirmed)
-          .systemMaterial(LightAppearance.control(this.glowLevel))
-          .menuSystemMaterial(LightAppearance.menu(this.glowLevel))
-          .onSelect((index: number) => {
-            if (index >= 0 && index < this.accountProfiles.length) {
-              this.persistAccountProfile(this.accountProfiles[index].id);
-            }
-          })
-        Button($r('app.string.account_profile_add'), { type: ButtonType.Normal, buttonStyle: ButtonStyleMode.NORMAL })
-          .height(40).fontSize(14)
-          .border({ radius: 10, width: 0.5, color: $r('sys.color.comp_divider') })
-          .id('account-profile-add')
-          .enabled(this.canSwitchControlServer() && this.controlServerConfirmed && this.accountProfiles.length < 16)
-          .onClick(() => this.persistAccountProfile('', true))
-      }
-      .width('100%')
-      }
-      if (this.loginInProgress && this.loginHandoffStatus === 'Secure login page opened') {
-        Button($r('app.string.account_profile_stop_login'))
-          .id('account-profile-stop-login')
-          .onClick(() => this.stopWaitingForAccountLogin())
-      }
-      if (this.accountProfileStatus === 'failed') {
-        Text($r('app.string.account_profile_failed'))
-          .fontSize(12).fontColor($r('app.color.status_error')).width('100%')
-      }
-      if (this.controlServerSwitching) {
-        Text($r('app.string.control_server_switching'))
-          .fontSize(12).fontColor($r('sys.color.font_secondary')).width('100%')
-      }
-      if (this.controlServerEditorVisible && !this.isAuthenticated() && !this.isConnected() && !this.isConnecting() &&
-        !this.connectInProgress && !this.disconnectInProgress) {
-      Column({ space: 6 }) {
-        Row({ space: 8 }) {
-          Text($r('app.string.control_server_title'))
-            .fontSize(14)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
-            .layoutWeight(1)
-          Text(this.controlServerConfirmed ? $r('app.string.control_server_confirmed') :
-            $r('app.string.control_server_not_confirmed'))
-            .fontSize(11)
-            .fontColor(this.controlServerConfirmed ? $r('app.color.status_success') :
-              $r('app.color.status_warning'))
-        }
-        AccountTextField({
-          value: $controlServerInput,
-          fieldId: 'control-server-input',
-          placeholder: DEFAULT_CONTROL_SERVER_URL,
-          inputEnabled: this.canSwitchControlServer(),
-          onEdited: (): void => { this.controlServerStatus = ''; }
-        })
-        Button($r('app.string.control_server_save'), {
-          type: ButtonType.ROUNDED_RECTANGLE,
-          stateEffect: true,
-          buttonStyle: ButtonStyleMode.NORMAL,
-          controlSize: ControlSize.NORMAL
-        })
-          .id('control-server-save')
-          .width('100%')
-          .enabled(this.canSwitchControlServer())
-          .onClick(() => this.saveControlServer())
-        if (this.controlServerStatus.length > 0) {
-          Text(this.controlServerStatusText())
-            .fontSize(12)
-            .fontColor(this.controlServerStatus === 'saved' ? $r('app.color.status_success') :
-              $r('app.color.status_error'))
-            .width('100%')
-        }
-        Divider().color($r('sys.color.comp_divider'))
-      }
-      .width('100%')
-      .transition(
-        TransitionEffect.asymmetric(
-          TransitionEffect.OPACITY.animation({ duration: MotionTokens.PAGE, curve: MotionTokens.curve() })
-            .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(-12) })),
-          TransitionEffect.OPACITY.animation({ duration: MotionTokens.FAST, curve: MotionTokens.curve() })
-            .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(-8) }))
-        )
-      )
-      }
-
-      if (this.accountStatusPending()) {
-        Text(this.vpnSessionController.canRetryBackendStartup() ?
-          $r('app.string.backend_unavailable') : $r('app.string.backend_verifying_account'))
-          .fontSize(14).fontColor($r('sys.color.font_secondary')).width('100%')
-        if (this.vpnSessionController.canRetryBackendStartup()) {
-          this.StandardActionButton($r('app.string.backend_start_retry'), 'account-backend-retry',
-            true, this.connectionActionEnabled(), () => this.runConnectionAction())
-        }
-      } else if (!this.isAuthenticated()) {
-        Row({ space: 12 }) {
-          Stack() {
-            Image($r('app.media.tab_home'))
-              .width(28)
-              .height(28)
-              .fillColor($r('sys.color.icon_secondary'))
-          }
-          .width(48)
-          .height(48)
-          .borderRadius(24)
-          .backgroundColor(this.secondaryBackground())
-          Text($r('app.string.account_profile_unavailable'))
-            .fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-            .layoutWeight(1)
-        }
-        .width('100%')
-        Row({ space: 8 }) {
-          if (this.controlServerConfirmed) {
-            Button({
-              type: ButtonType.Normal,
-              stateEffect: true
-            }) {
-              this.ButtonContent(this.loginInProgress ? this.loginPrompt :
-                $r('app.string.action_login'), !this.loginInProgress, this.loginInProgress)
-            }
-              .id('account-login')
-              .height(48)
-              .layoutWeight(1)
-              .borderRadius(24)
-              .backgroundColor(this.loginInProgress ? this.secondaryBackground() :
-                $r('app.color.account_action_primary'))
-              .opacity(1)
-              .enabled(!this.loginInProgress)
-              .onClick(() => this.openSecureLogin())
-          } else {
-            Row() {
-              Text($r('app.string.action_login'))
-                .fontSize(14)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('sys.color.font_primary'))
-            }
-            .id('account-login-disabled')
-            .height(48)
-            .layoutWeight(1)
-            .justifyContent(FlexAlign.Center)
-            .borderRadius(24)
-            .backgroundColor(this.secondaryBackground())
-          }
-
-          if (this.controlServerConfirmed) {
-            Button({
-              type: ButtonType.Circle,
-              stateEffect: true,
-              buttonStyle: ButtonStyleMode.NORMAL,
-              controlSize: ControlSize.NORMAL
-            }) {
-              Image($r('app.media.edit'))
-                .width(20)
-                .height(20)
-                .fillColor($r('sys.color.icon_primary'))
-              }
-              .id('control-server-edit')
-              .backgroundColor(Color.Transparent)
-              .border({
-                width: 1,
-                color: $r('sys.color.comp_divider'),
-                radius: 24
-              })
-              .width(48)
-              .height(48)
-              .enabled(!this.loginInProgress)
-              .onClick(() => this.toggleControlServerEditor())
-          }
-        }
-        .width('100%')
-        Button($r('app.string.auth_key_login_action'), {
-          type: ButtonType.ROUNDED_RECTANGLE,
-          buttonStyle: ButtonStyleMode.NORMAL
-        })
-          .id('account-auth-key-login')
-          .width('100%')
-          .height(48)
-          .enabled(!this.loginInProgress)
-          .onClick(() => this.toggleAuthKeyLogin())
-        if (this.authKeyLoginVisible) {
-          this.AuthKeyLoginForm()
-        }
-        if (this.loginHandoffStatus.startsWith('FAILED')) {
-          Text(this.loginHandoffStatus)
-            .id('login-handoff-status')
-            .fontSize(12)
-            .fontColor(this.loginHandoffStatus.startsWith('FAILED') ?
-              $r('app.color.status_error') : $r('sys.color.font_secondary'))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
-      } else {
+      if (this.isAuthenticated()) {
         this.AccountIdentityRow(true)
-
         Divider().color($r('sys.color.comp_divider'))
         this.AccountDetailRow($r('app.string.account_tailnet'),
           this.accountSummary.tailnetName, 'account-tailnet')
         this.AccountDetailRow($r('app.string.account_device'),
           this.localDeviceName(), 'account-device')
+        if (this.authKeyStatus === 'authenticated' || this.authKeyStatus === 'needs_approval') {
+          Text(this.authKeyStatusText())
+            .id('auth-key-login-status')
+            .fontSize(14)
+            .fontColor(this.authKeyStatus === 'authenticated' ? $r('app.color.status_success') :
+              $r('sys.color.font_secondary'))
+            .width('100%')
+        }
+      } else {
+        this.SettingsCategoryRow({ icon: $r('sys.symbol.person'),
+          title: this.controlServerConfirmed ? (this.needsLogin() ? $r('app.string.signin_ready_title') :
+            $r('app.string.account_title')) : $r('app.string.signin_server_title'),
+          summary: this.controlServerURL === DEFAULT_CONTROL_SERVER_URL ? 'Tailscale' : this.controlServerURL,
+          rowId: 'settings-account-entry', pageName: 'account',
+          action: () => this.openSettingsDetail('account') })
       }
-
-      if (this.authKeyStatus.length > 0) {
-        Text(this.authKeyStatusText())
-          .id('auth-key-login-status')
-          .fontSize(12)
-          .fontColor(this.authKeyStatus === 'authenticated' ? $r('app.color.status_success') :
-            this.authKeyStatus === 'loading' || this.authKeyStatus === 'needs_approval' ?
-              $r('sys.color.font_secondary') : $r('app.color.status_error'))
-          .width('100%')
-      }
-
     }
     .width('100%')
-    .padding(12)
+    .padding(this.isAuthenticated() ? 12 : 0)
     .backgroundColor(this.groupBackground())
     .borderRadius(UiTokens.CARD_RADIUS)
-  }
-
-  @Builder
-  private AuthKeyLoginForm() {
-    Column({ space: 12 }) {
-      Text($r('app.string.auth_key_description'))
-        .fontSize(13)
-        .fontColor($r('sys.color.font_secondary'))
-        .width('100%')
-      Text(this.controlServerURL)
-        .fontSize(12)
-        .fontColor($r('sys.color.font_secondary'))
-        .width('100%')
-      AccountTextField({
-        value: $authKeyInput,
-        fieldId: 'auth-key-input',
-        placeholder: $r('app.string.auth_key_placeholder'),
-        password: true,
-        inputEnabled: !this.loginInProgress,
-        onEdited: (): void => { this.authKeyStatus = ''; }
-      })
-      Text($r('app.string.auth_key_privacy'))
-        .fontSize(12)
-        .fontColor($r('sys.color.font_secondary'))
-        .width('100%')
-      Row({ space: 8 }) {
-        Button($r('app.string.cancel_action'), { buttonStyle: ButtonStyleMode.NORMAL })
-          .layoutWeight(1)
-          .enabled(!this.loginInProgress)
-          .onClick(() => this.toggleAuthKeyLogin())
-        Button(this.loginInProgress ? $r('app.string.auth_key_loading') :
-          $r('app.string.auth_key_submit'))
-          .id('auth-key-submit')
-          .layoutWeight(1)
-          .enabled(!this.loginInProgress && this.authKeyInput.trim().length > 0)
-          .onClick(() => this.submitAuthKeyLogin())
-      }
-      .width('100%')
-    }
-    .width('100%')
   }
 
   @Builder
@@ -8578,6 +8354,10 @@ export struct BridgeStatus {
   @Builder
   private DiagnosticsDeviceListVerificationPanel() {
     Column({ space: 8 }) {
+      if (BuildProfile.DEBUG) {
+        this.StandardActionButton($r('app.string.signin_preview'), 'diagnostic-preview-sign-in',
+          false, this.canUseStandaloneDiagnostics(), () => { this.signInPreviewVisible = true; })
+      }
       this.DiagnosticSectionHeader($r('app.string.diagnostic_device_list_verification_title'),
         $r('app.string.diagnostic_device_list_verification_description'))
       this.DiagnosticOptionRow($r('app.string.diagnostic_device_list_fixture_title'),
@@ -8858,59 +8638,54 @@ export struct BridgeStatus {
   private HomeContent() {
     Scroll(this.homeScroller) {
       Column({ space: UiTokens.GROUP_GAP }) {
-        Column({ space: 0 }) {
-          this.HomeConnectionHeader()
-          if (this.connectedHomeLayoutActive()) {
-            Button({ type: ButtonType.Normal, stateEffect: true }) {
-              Row({ space: 5 }) {
-                Text($r('app.string.home_connection_optimization'))
-                  .fontSize(11)
-                  .fontColor($r('sys.color.font_secondary'))
-                SymbolGlyph($r('sys.symbol.chevron_right'))
-                  .fontSize(10)
-                  .fontColor([$r('sys.color.icon_secondary')])
-              }
-              .width('100%')
-              .padding({ left: 12, right: 12 })
-            }
-            .id('home-connection-optimization')
-            .width('100%')
-            .constraintSize({ minHeight: 24 })
-            .borderRadius(8)
-            .padding(0)
-            .backgroundColor(Color.Transparent)
-            .onClick(() => this.revealBackgroundRunningSetting())
-          }
-        }
-        .width('100%')
-        if ((this.isBackendLoading() || this.devicesLoading) && this.peers.length === 0 &&
-          !this.diagnosticDeviceListVerificationEnabled) {
-          Column() {
-            this.DevicesLoadingPanel()
-          }
-          .width('100%')
-          .transition(
-            TransitionEffect.OPACITY.animation({ duration: MotionTokens.NORMAL, curve: MotionTokens.curve() })
-              .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(12) }))
-          )
-        } else if (!this.isAuthenticated() && !this.diagnosticDeviceListVerificationEnabled) {
-          Column() {
-            this.DevicesSignedOutPanel()
-          }
-          .width('100%')
-          .transition(
-            TransitionEffect.OPACITY.animation({ duration: MotionTokens.NORMAL, curve: MotionTokens.curve() })
-              .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(12) }))
-          )
+        if (this.showSignInPanel()) {
+          this.SignInContent()
         } else {
-          Column() {
-            this.DevicesPanel()
+          Column({ space: 0 }) {
+            this.HomeConnectionHeader()
+            if (this.connectedHomeLayoutActive()) {
+              Button({ type: ButtonType.Normal, stateEffect: true }) {
+                Row({ space: 5 }) {
+                  Text($r('app.string.home_connection_optimization'))
+                    .fontSize(11)
+                    .fontColor($r('sys.color.font_secondary'))
+                  SymbolGlyph($r('sys.symbol.chevron_right'))
+                    .fontSize(10)
+                    .fontColor([$r('sys.color.icon_secondary')])
+                }
+                .width('100%')
+                .padding({ left: 12, right: 12 })
+              }
+              .id('home-connection-optimization')
+              .width('100%')
+              .constraintSize({ minHeight: 24 })
+              .borderRadius(8)
+              .padding(0)
+              .backgroundColor(Color.Transparent)
+              .onClick(() => this.revealBackgroundRunningSetting())
+            }
           }
           .width('100%')
-          .transition(
-            TransitionEffect.OPACITY.animation({ duration: MotionTokens.NORMAL, curve: MotionTokens.curve() })
-              .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(12) }))
-          )
+          if ((this.isBackendLoading() || this.devicesLoading) && this.peers.length === 0 &&
+            !this.diagnosticDeviceListVerificationEnabled) {
+            Column() {
+              this.DevicesLoadingPanel()
+            }
+            .width('100%')
+            .transition(
+              TransitionEffect.OPACITY.animation({ duration: MotionTokens.NORMAL, curve: MotionTokens.curve() })
+                .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(12) }))
+            )
+          } else {
+            Column() {
+              this.DevicesPanel()
+            }
+            .width('100%')
+            .transition(
+              TransitionEffect.OPACITY.animation({ duration: MotionTokens.NORMAL, curve: MotionTokens.curve() })
+                .combine(TransitionEffect.translate({ y: MotionTokens.amplitude(12) }))
+            )
+          }
         }
       }
       .width('100%')
@@ -10670,7 +10445,7 @@ export struct BridgeStatus {
         if (this.isAuthenticated()) {
           this.AccountDetailPanel()
         } else {
-          this.AccountPanel()
+          this.SignInContent()
         }
       }
         .width('100%')
@@ -11128,11 +10903,12 @@ export struct BridgeStatus {
         stackBuilder: (): void => this.HomeTitleTopInset(),
         title: {
           mainTitle: $r('app.string.app_title'),
-          subTitle: this.homeTitleCompact ? '' : $r('app.string.app_tagline')
+          subTitle: this.homeTitleCompact || this.showSignInPanel() ? '' : $r('app.string.app_tagline')
         }
       }
     })
-    .titleMode(this.homeTitleCompact ? HdsNavigationTitleMode.MINI : HdsNavigationTitleMode.FULL)
+    .titleMode(this.homeTitleCompact || this.showSignInPanel() ?
+      HdsNavigationTitleMode.MINI : HdsNavigationTitleMode.FULL)
     .bindToScrollable([this.homeScroller])
     .hideBackButton(true)
     .mode(NavigationMode.Stack)
@@ -11497,7 +11273,7 @@ export struct BridgeStatus {
       this.controlServerConfirmed = settings.confirmed;
       this.loadAccountProfiles();
       this.controlServerStatus = '';
-      this.controlServerEditorVisible = true;
+      this.controlServerEditorVisible = false;
       this.backendStatus = 'Tailscale Backend Stopped | control server not configured';
       this.vpnStatus = 'HarmonyOS VPN Extension stopped';
       this.backendReady = true;
@@ -11518,7 +11294,6 @@ export struct BridgeStatus {
       this.recordDiagnosticEvent('diagnostic_first_run_reset_completed', 'diagnostics');
       this.navigateToTab(0);
       this.scheduleLifecycleTask(() => this.showWelcomeDialogIfNeeded(), 350);
-      this.scheduleLifecycleTask(() => this.showControlServerTip(), 700);
     } catch (_error) {
       if (!this.diagnosticActionRequestGuard.isCurrent(requestGeneration)) {
         return;
@@ -11752,8 +11527,28 @@ export struct BridgeStatus {
   }
 
   @Builder
+  private SignInPreviewContent() {
+    Stack() {
+      SignInPreview({ compact: this.layoutHeight < 560 })
+      if (this.isSecurityCoverActive()) {
+        this.SecurityCoverOverlay()
+      }
+    }
+    .width('100%').height('100%')
+  }
+
+  @Builder
   private RootSheetHosts() {
     Stack() {
+      if (BuildProfile.DEBUG) {
+        Row().width(0).height(0).id('signin-preview-host')
+          .bindSheet($$this.signInPreviewVisible, this.SignInPreviewContent(), {
+            detents: [SheetSize.LARGE], preferType: this.preferredSheetType(), mode: SheetMode.OVERLAY,
+            dragBar: true, showClose: true, enableOutsideInteractive: false,
+            title: { title: $r('app.string.signin_preview') },
+            systemMaterial: LightAppearance.sheet(this.glowLevel)
+          })
+      }
       Row().width(0).height(0).id('standalone-diagnostics-sheet-host')
         .bindSheet($$this.standaloneDiagnosticsVisible, this.StandaloneDiagnosticsContent(), {
           detents: ['80%', SheetSize.LARGE], preferType: this.preferredSheetType(), mode: SheetMode.OVERLAY,

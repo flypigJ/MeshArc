@@ -1,5 +1,37 @@
 {
   "string": [
+    {"name": "signin_setup_title", "value": "Connect your devices"},
+    {"name": "signin_setup_hint", "value": "Use Tailscale or choose your own Headscale server. MeshArc connects only after you confirm."},
+    {"name": "signin_server_title", "value": "Choose a server"},
+    {"name": "signin_server_hint", "value": "Enter the address your administrator provided."},
+    {"name": "signin_server_default", "value": "Use Tailscale’s server"},
+    {"name": "signin_server_confirm", "value": "Confirm and continue"},
+    {"name": "signin_server_custom", "value": "Custom server"},
+    {"name": "signin_change_server", "value": "Change server"},
+    {"name": "signin_ready_title", "value": "Sign in to your network"},
+    {"name": "signin_ready_hint", "value": "Continue in your browser, then return to MeshArc."},
+    {"name": "signin_open_browser", "value": "Sign in with browser"},
+    {"name": "signin_wait_title", "value": "Waiting for authorization"},
+    {"name": "signin_wait_hint", "value": "Finish signing in using your browser, then return here."},
+    {"name": "signin_check_title", "value": "Checking account"},
+    {"name": "signin_retry_title", "value": "Couldn’t verify your account"},
+    {"name": "signin_retry_hint", "value": "Check your network and the server address, then try again."},
+    {"name": "signin_retry_login", "value": "Try signing in again"},
+    {"name": "signin_browser_error", "value": "Couldn’t open the browser. Check your default browser and try again."},
+    {"name": "signin_timeout_error", "value": "The login page took too long to respond. Check your network and try again."},
+    {"name": "signin_login_error", "value": "Couldn’t load the login page. Check the server address and try again."},
+    {"name": "signin_key_title", "value": "Sign in with an auth key"},
+    {"name": "signin_key_hint", "value": "Verify the server, then enter the auth key from your administrator."},
+    {"name": "signin_approval_title", "value": "Waiting for approval"},
+    {"name": "signin_preview", "value": "Preview signed-out screen"},
+    {"name": "signin_preview_hint", "value": "Preview only · Account unchanged"},
+    {"name": "signin_preview_setup", "value": "First launch"},
+    {"name": "signin_preview_ready", "value": "Signed out"},
+    {"name": "signin_preview_key", "value": "Auth key"},
+    {"name": "signin_preview_browser", "value": "Authorization"},
+    {"name": "signin_preview_failed", "value": "Login error"},
+    {"name": "signin_preview_retry", "value": "Server error"},
+    {"name": "signin_preview_check", "value": "Checking"},
     {"name": "peer_pin", "value": "Pin"},
     {"name": "peer_unpin", "value": "Unpin"},
     {"name": "peer_pinned", "value": "Pinned"},
@@ -95,7 +127,7 @@
       "name": "auth_key_loading"
     },
     {
-      "value": "Sign in with Auth key",
+      "value": "Use an auth key",
       "name": "auth_key_login_action"
     },
     {
@@ -1428,7 +1460,7 @@
     },
     {
       "name": "login_loading",
-      "value": "Loading sign-in, please wait"
+      "value": "Opening sign-in page…"
     },
     {
       "name": "login_browser_prompt",
@@ -1884,7 +1916,7 @@
     },
     {
       "name": "control_server_save",
-      "value": "Confirm backend server"
+      "value": "Confirm server"
     },
     {
       "name": "control_server_http_risk_title",

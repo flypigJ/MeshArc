@@ -175,7 +175,7 @@ test('BridgeStatus wires WideTabs, Master-Detail, two-column Settings, centered 
   assert.match(settingsPage, /\.navBarWidthRange\(\{ minWidth: 300, maxWidth: 420 \}\)/);
 
   const sheets = bridge.slice(bridge.indexOf('  private RootSheetHosts()'), bridge.indexOf('  @Builder\n  private AppBackgroundImage('));
-  assert.equal((sheets.match(/preferType:\s*this\.preferredSheetType\(\)/g) || []).length, 7);
+  assert.equal((sheets.match(/preferType:\s*this\.preferredSheetType\(\)/g) || []).length, 8);
   assert.doesNotMatch(sheets, /preferType:\s*SheetType\.BOTTOM/);
 
   const peerRow = bridge.slice(bridge.indexOf('  private PeerDeviceRow('), bridge.indexOf('  @Builder\n  private PeerSelectionRow('));

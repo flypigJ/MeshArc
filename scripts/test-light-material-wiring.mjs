@@ -174,10 +174,10 @@ test('all 9 settings detail sub-pages wire settingsDetailTitleBar with HDS mater
   assert.equal((pageMap.match(/\.onShown\(/g) || []).length, 9);
 });
 
-test('all 12 bindSheet hosts wire LightAppearance.sheet without obscuring SheetOptions.backgroundColor', () => {
+test('all 13 bindSheet hosts wire LightAppearance.sheet without obscuring SheetOptions.backgroundColor', () => {
   const bridgeSheets = method(sources.BridgeStatus, 'RootSheetHosts');
-  assert.equal((bridgeSheets.match(/\.bindSheet\(/g) || []).length, 7);
-  assert.equal((bridgeSheets.match(/systemMaterial:\s*LightAppearance\.sheet\(this\.glowLevel\)/g) || []).length, 7);
+  assert.equal((bridgeSheets.match(/\.bindSheet\(/g) || []).length, 8);
+  assert.equal((bridgeSheets.match(/systemMaterial:\s*LightAppearance\.sheet\(this\.glowLevel\)/g) || []).length, 8);
   assert.doesNotMatch(bridgeSheets, /backgroundColor:/);
 
   const taildriveSheets = method(sources.TaildriveBrowser, 'SheetHosts');
