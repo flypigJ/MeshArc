@@ -20,6 +20,32 @@ export interface ReleaseChangelogDefinition {
 
 export const RELEASE_CHANGELOG_ENTRIES: ReleaseChangelogDefinition[] = [
   {
+    versionName: '2.3.0',
+    versionCode: 200000022,
+    releaseDateZh: '2026年12月26日',
+    releaseDateEn: 'December 26, 2026',
+    changesZh: [
+      '重做登录流程，依次确认服务器、选择账号并授权。登录失败时可直接重试。',
+      '增加后端启动超时与重试，减少初始化卡住和误提示登录。连接前跟踪网络切换，改善自建 Headscale 的恢复。',
+      '支持按账号置顶设备、手动刷新延迟，优先探测常用和可见设备。',
+      '修复发送纯文本时误报“无法准备所选文件”的问题。写入失败时保留草稿，可直接重试。',
+      '直连诊断可指定设备、查看探测结果，停止后可分享脱敏报告或将 ZIP 保存到文件。',
+      '鸿蒙电脑关闭窗口时可选最小化或退出并记住选择。窗口隐藏后暂停界面轮询。',
+      '支持按服务器和账号保存分应用 VPN 包名名单，重连时自动应用。',
+      '使用指南新增远程桌面、访问 NAS 和传文件的操作步骤。'
+    ],
+    changesEn: [
+      'Sign-in now separates server confirmation, account selection and authorization, with a retry after a failed handoff.',
+      'Backend startup now times out and offers a retry. Network changes reach the backend before VPN handoff, including on Headscale.',
+      'Pin devices per account and refresh latency on demand. Pinned and visible devices get priority.',
+      'Fixed text transfers that failed with “Could not prepare the selected files”. A staging failure keeps the draft for retry.',
+      'Choose a device for a path probe, review the result, and share a redacted report or save the ZIP to Files.',
+      'On HarmonyOS PCs, choose whether closing the window minimizes or exits, remember the choice and pause UI polling while hidden.',
+      'Save per-app VPN bundle names by server and account. The list is reapplied at the next connection.',
+      'The user guide now covers remote desktops, NAS access and file transfers.'
+    ]
+  },
+  {
     versionName: '2.2.1',
     versionCode: 200000021,
     releaseDateZh: '2026年12月7日',
