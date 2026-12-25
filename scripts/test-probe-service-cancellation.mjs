@@ -40,6 +40,23 @@ function fixture(name) {
   return { service, calls, probe, complete, reserveExtraSlots, clock(value) { now = value; } };
 }
 
+test('explicit ping promotes the queued peer to the next slot without disturbing FIFO ties', async () => {
+  const f = fixture('PeerPathService');
+  const release = await f.reserveExtraSlots();
+  const tasks = ['busy', 'ordinary', 'pinned', 'firstTap', 'secondTap'].map(
+    (key, i) => f.service.probe(key, true, true, i === 2 ? 2 : 0));
+  await flush();
+  f.service.prioritize('firstTap', 4);
+  f.service.prioritize('secondTap', 4);
+  f.service.prioritize('firstTap', 1);
+  for (const [i, expected] of ['busy', 'firstTap', 'secondTap', 'pinned', 'ordinary'].entries()) {
+    assert.equal(f.calls[i]?.peer, expected);
+    await f.complete(f.calls[i]);
+  }
+  await Promise.all(tasks);
+  await release();
+});
+
 for (const name of services) {
   test(`${name}: cancel retires queued work before any RPC or cache hit`, async () => {
     const f = fixture(name);
@@ -118,8 +135,10 @@ for (const name of services) {
     const f = fixture(name), warm = f.probe('two'); await flush(); await f.complete(f.calls[0]); await warm;
     const release = await f.reserveExtraSlots();
     const active = f.probe('one', true, true), queued = f.probe('two'); await flush();
-    f.service.cancel('two'); await f.complete(f.calls[1]); await active;
-    assert.equal((await queued).errorMessage, 'cancelled'); assert.equal(f.calls.length, 2);
+    f.service.cancel('two');
+    assert.equal((await queued).errorMessage, 'cancelled');
+    assert.equal(f.calls.length, 2);
+    await f.complete(f.calls[1]); await active;
     await release();
   });
 

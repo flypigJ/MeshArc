@@ -38,6 +38,13 @@ import {
 // Native refresh has a 15-second budget; allow its following peer snapshot
 // to finish before a later UI refresh can replace the command/response files.
 const LOCAL_SEND_REFRESH_TIMEOUT_MS: number = 25000;
+// Ordered from a background row to an explicit user request.
+const PATH_IDLE: number = 0;
+const PATH_VISIBLE: number = 1;
+const PATH_PINNED: number = 2;
+const PATH_FOCUSED: number = 3;
+const PATH_MANUAL: number = 4;
+const PATH_INTERVAL_MS: number[] = [45000, 10000, 5000, 4000, 0];
 export const DEFAULT_LOCAL_SEND_PORT: number = 53317;
 
 export interface LocalSendAppTarget {
@@ -161,6 +168,8 @@ export interface PeerIntegrationHost {
   getPeers: () => PeerSummary[];
   peerEffectivelyOnline: (peer: PeerSummary) => boolean;
   getSelectedPeerKey: () => string;
+  isPeerFocused?: (key: string) => boolean;
+  isPeerPinned?: (key: string) => boolean;
   isDeviceDetailVisible: () => boolean;
   setDeviceDetailVisible: (visible: boolean) => void;
   getDeviceDetailPresentationId: () => number;
@@ -236,7 +245,8 @@ export class PeerIntegrationController {
   localSendRefreshRequestId: number = 0;
   localSendRefreshPromise?: Promise<void>;
   deviceDetailServiceRefreshRequestId: number = 0;
-  homeLatencyRefreshInFlight: boolean = false;
+  private readonly visiblePeers: Set<string> = new Set();
+  private readonly pathRequests: Map<string, Promise<PeerPathResult>> = new Map();
   transferProtocolRefreshInFlight: boolean = false;
   transferProtocolManualRefreshQueued: boolean = false;
   remoteStreamLaunchIntent?: RemoteStreamLaunchIntent;
@@ -260,6 +270,9 @@ export class PeerIntegrationController {
 
   resetOnAppear(): void {
     this.diagnosticMediaRequestGuard.invalidate();
+    this.visiblePeers.clear();
+    this.pathRequests.clear();
+    this.peerPathService?.clearCache();
   }
 
   teardownOnDisappear(): void {
@@ -280,6 +293,8 @@ export class PeerIntegrationController {
   }
 
   invalidatePeerPresence(peerKey: string): void {
+    this.pathRequests.delete(peerKey);
+    this.visiblePeers.delete(peerKey);
     this.sunshineProbeService?.cancel(peerKey);
     this.peerPathService?.cancel(peerKey);
     this.mediaServiceProbeService?.cancel(peerKey);
@@ -618,39 +633,90 @@ export class PeerIntegrationController {
     }
   }
 
+  setPeerVisible(key: string, visible: boolean): void {
+    if (visible) {
+      this.visiblePeers.add(key);
+      if (this.pathRequests.has(key)) this.peerPathService?.prioritize(key, this.pathPriority(key));
+    } else {
+      this.visiblePeers.delete(key);
+    }
+  }
+
+  private pathPriority(key: string): number {
+    if (this.host.isPeerFocused?.(key)) return PATH_FOCUSED;
+    if (this.host.isPeerPinned?.(key)) return PATH_PINNED;
+    return this.visiblePeers.has(key) ? PATH_VISIBLE : PATH_IDLE;
+  }
+
+  private canMeasureLatency(): boolean {
+    return this.host.isAppShellReady() && this.host.isConnected() && this.host.isRemoteStreamAppInForeground() &&
+      !this.host.isAppLockRequired() && !this.host.isAppLockAuthenticating();
+  }
+
+  private pathDue(previous: PeerPathResult | undefined, priority: number, now: number): boolean {
+    if (previous === undefined || previous.checkedAt <= 0 || previous.errorMessage === 'mesh_disconnected') {
+      return true;
+    }
+    const age: number = now - previous.checkedAt;
+    const interval: number = previous.type === 'unreachable' || previous.type === 'unknown' ?
+      Math.min(8000, PATH_INTERVAL_MS[priority]) : PATH_INTERVAL_MS[priority];
+    return age < 0 || age >= interval;
+  }
+
   refreshHomeLatency(): void {
     this.host.refreshPeerSnapshot();
-    if (this.homeLatencyRefreshInFlight || !this.host.isConnected() ||
-      !this.host.isRemoteStreamAppInForeground()) {
-      return;
-    }
-    this.ensureStreamingServices();
-    const onlinePeers: PeerSummary[] = this.host.getPeers().filter((peer: PeerSummary) =>
+    if (!this.canMeasureLatency()) return;
+    const now: number = Date.now();
+    const states: Map<string, PeerPathResult> = new Map();
+    this.host.getStreamingStates().forEach((state: DeviceStreamingState) => {
+      states.set(state.peerKey, state.path);
+    });
+    const peers: PeerSummary[] = this.host.getPeers().filter((peer: PeerSummary) =>
       peer.online && peer.addresses.length > 0);
-    if (onlinePeers.length === 0) {
-      return;
+    if (peers.length === 0) return;
+    this.ensureStreamingServices();
+    // Do not wait for a whole round. One slow peer must not delay the
+    // selected peer, and stale paths are retried independently.
+    peers.sort((a: PeerSummary, b: PeerSummary) => this.pathPriority(b.key) - this.pathPriority(a.key));
+    for (const peer of peers) {
+      const priority: number = this.pathPriority(peer.key);
+      if (this.pathRequests.has(peer.key)) {
+        if (priority > PATH_IDLE) this.peerPathService?.prioritize(peer.key, priority);
+        continue;
+      }
+      if (!this.pathDue(states.get(peer.key), priority, now)) continue;
+      void this.requestPath(peer.key, priority);
     }
-    this.homeLatencyRefreshInFlight = true;
+  }
+
+  async measurePeerLatency(key: string): Promise<void> {
+    if (!this.canMeasureLatency() || !this.host.getPeers().some((peer: PeerSummary) =>
+      peer.key === key && peer.online && peer.addresses.length > 0)) return;
+    this.ensureStreamingServices();
+    await this.requestPath(key, PATH_MANUAL);
+  }
+
+  private requestPath(key: string, priority: number): Promise<PeerPathResult> {
+    const existing = this.pathRequests.get(key);
+    if (existing !== undefined) {
+      if (priority > PATH_IDLE) this.peerPathService!.prioritize(key, priority);
+      return existing;
+    }
     const generation: number = this.host.getLifecycleGeneration();
     const session: number = this.host.getTrafficSession();
-    Promise.all(onlinePeers.map((peer: PeerSummary) =>
-      this.peerPathService!.probe(peer.key, true, true).then((path: PeerPathResult) => {
-        const currentPeer: PeerSummary | undefined = this.host.getPeers().find(
-          (item: PeerSummary) => item.key === peer.key);
-        if (!this.host.isAppShellReady() || !this.host.isConnected() ||
-          generation !== this.host.getLifecycleGeneration() ||
-          session !== this.host.getTrafficSession() ||
-          currentPeer === undefined || !currentPeer.online ||
-          path.errorMessage === 'cancelled') {
-          return;
-        }
-        this.updateStreamingState(
-          peer.key,
-          this.copyStreamingState(this.streamingState(peer.key), undefined, path, false)
-        );
-      }))).finally(() => {
-      this.homeLatencyRefreshInFlight = false;
+    const request: Promise<PeerPathResult> = this.peerPathService!.probe(key, true, true, priority)
+      .catch((): PeerPathResult => ({ type: 'unknown', checkedAt: Date.now(), errorMessage: 'extension_error' }));
+    this.pathRequests.set(key, request);
+    request.then((path: PeerPathResult) => {
+      if (this.pathRequests.get(key) !== request) return;
+      this.pathRequests.delete(key);
+      if (!this.host.isAppShellReady() || !this.host.isConnected() ||
+        generation !== this.host.getLifecycleGeneration() || session !== this.host.getTrafficSession() ||
+        !this.host.getPeers().some((peer: PeerSummary) => peer.key === key && peer.online) ||
+        path.errorMessage === 'cancelled') return;
+      this.updateStreamingState(key, this.copyStreamingState(this.streamingState(key), undefined, path));
     });
+    return request;
   }
 
   refreshPeerServices(peer: PeerSummary, manual: boolean = true): void {
@@ -697,10 +763,13 @@ export class PeerIntegrationController {
     const sunshineProbe: Promise<SunshineProbeResult> = sunshineCandidate ?
       this.sunshineProbeService!.probe(peer.key, selectPrimaryTailscaleAddress(peer.addresses), true, true) :
       Promise.resolve(previousStreaming.sunshine);
+    const priority: number = manual ? PATH_MANUAL : this.pathPriority(peer.key);
+    const pathProbe: Promise<PeerPathResult> = this.pathDue(previousStreaming.path, priority, requestedAt) ?
+      this.requestPath(peer.key, priority) : Promise.resolve(previousStreaming.path);
     Promise.all([
       sunshineProbe,
       this.mediaServiceProbeService!.probe(peer.key, true, true),
-      this.peerPathService!.probe(peer.key, true, true)
+      pathProbe
     ]).then((results: [SunshineProbeResult, MediaProbeResult, PeerPathResult]) => {
       const currentPeer: PeerSummary | undefined = this.host.getPeers().find(
         (item: PeerSummary) => item.key === peer.key && item.online);
@@ -728,9 +797,11 @@ export class PeerIntegrationController {
         }
         this.updateStreamingState(
           peer.key,
-          this.copyStreamingState(this.streamingState(peer.key), visibleSunshine, path, false)
+          this.copyStreamingState(this.streamingState(peer.key), visibleSunshine, undefined, false)
         );
-        this.host.recordDiagnosticEvent('peer_path_result', path.type);
+        if (path !== previousStreaming.path && path.errorMessage !== 'cancelled') {
+          this.host.recordDiagnosticEvent('peer_path_result', path.type);
+        }
         this.host.recordDiagnosticEvent(
           sunshine.state === 'available' ? 'sunshine_probe_success' :
             sunshine.state === 'timeout' ? 'sunshine_probe_timeout' : 'sunshine_probe_failed',
@@ -922,6 +993,7 @@ export class PeerIntegrationController {
     this.autoSunshineFailureCounts.clear();
     this.autoMediaFailureCounts.clear();
     this.autoProbedPeerSessions.clear();
+    this.pathRequests.clear();
     this.sunshineProbeService?.clearCache();
     this.peerPathService?.clearCache();
     this.mediaServiceProbeService?.clearCache();
@@ -1232,6 +1304,10 @@ export class PeerIntegrationController {
 
   handleRemoteStreamAppBackground(): void {
     this.host.setRemoteStreamAppInForeground(false);
+    this.pathRequests.forEach((_request: Promise<PeerPathResult>, key: string) => {
+      this.peerPathService?.cancel(key);
+    });
+    this.pathRequests.clear();
     this.invalidateRemoteStreamLaunch();
   }
 

@@ -44,6 +44,7 @@ import BuildProfile from 'BuildProfile';
 import { TaildropReceiveResult } from '../services/TaildropReceiveGateway';
 import { APP_BACKGROUND_EVENT, APP_FOREGROUND_EVENT } from '../services/AppLifecycleEvents';
 import { PeerPathResult } from '../services/StreamingModels';
+import { PinnedPeers } from '../services/PinnedPeers';
 import { DiscoveredMediaService } from '../services/MediaIntegrationModels';
 import {
   DeviceMediaState,
@@ -474,6 +475,8 @@ export struct BridgeStatus {
   @State layoutWidth: number = 360;
   @State layoutHeight: number = 640;
   @State selectedPeerKey: string = '';
+  @State private pinnedPeerKeys: string[] = [];
+  @State private measuringPeerKeys: string[] = [];
   @State selectedPeerDetails: PeerSummary[] = [];
   // Keep the sheet title independent from the detail content collection. The
   // native bindSheet title can be created before a ForEach-backed array is
@@ -613,7 +616,10 @@ export struct BridgeStatus {
     isControlServerSwitching: (): boolean => this.controlServerSwitching,
     setControlServerSwitching: (switching: boolean): void => { this.controlServerSwitching = switching; },
     getAccountProfileId: (): string => this.accountProfileId,
-    setAccountProfileId: (id: string): void => { this.accountProfileId = id; },
+    setAccountProfileId: (id: string): void => {
+      this.accountProfileId = id;
+      this.loadPinnedPeers();
+    },
     getAccountProfiles: (): AccountProfile[] => this.accountProfiles,
     setAccountProfiles: (profiles: AccountProfile[]): void => { this.accountProfiles = profiles; },
     setAccountProfileStatus: (status: string): void => { this.accountProfileStatus = status; },
@@ -793,6 +799,9 @@ export struct BridgeStatus {
     getPeers: (): PeerSummary[] => this.peers,
     peerEffectivelyOnline: (peer: PeerSummary): boolean => this.peerEffectivelyOnline(peer),
     getSelectedPeerKey: (): string => this.selectedPeerKey,
+    isPeerPinned: (key: string): boolean => this.pinnedPeerKeys.includes(key),
+    isPeerFocused: (key: string): boolean => this.selectedPeerKey === key &&
+      (this.deviceDetailVisible || this.isExpandedLayout()),
     isDeviceDetailVisible: (): boolean => this.deviceDetailVisible,
     setDeviceDetailVisible: (visible: boolean): void => { this.deviceDetailVisible = visible; },
     getDeviceDetailPresentationId: (): number => this.deviceDetailPresentationId,
@@ -2176,6 +2185,35 @@ export struct BridgeStatus {
       this.accountProfileId = '';
       this.accountProfileStatus = 'failed';
     }
+    this.loadPinnedPeers();
+  }
+
+  private loadPinnedPeers(): void {
+    try {
+      this.pinnedPeerKeys = this.accountProfileId.length > 0 ? PinnedPeers.read(this.serverFilesRoot()) : [];
+    } catch (_error) {
+      this.pinnedPeerKeys = [];
+    }
+  }
+
+  private togglePinnedPeer(key: string): void {
+    if (!this.appShellReady || this.isSecurityCoverActive() || this.controlServerSwitching ||
+      !this.peers.some((item: PeerSummary) => item.key === key)) return;
+    try {
+      this.pinnedPeerKeys = PinnedPeers.toggle(this.serverFilesRoot(), key);
+    } catch (_error) {
+      this.showToast($r('app.string.peer_pin_failed'));
+    }
+  }
+
+  private async measurePeer(key: string): Promise<void> {
+    if (this.measuringPeerKeys.includes(key) || this.isSecurityCoverActive()) return;
+    this.measuringPeerKeys = this.measuringPeerKeys.concat(key);
+    try {
+      await this.peerIntegrationController.measurePeerLatency(key);
+    } finally {
+      this.measuringPeerKeys = this.measuringPeerKeys.filter((item: string) => item !== key);
+    }
   }
 
   private accountProfileLabel(profile: AccountProfile, index: number): string {
@@ -3016,7 +3054,7 @@ export struct BridgeStatus {
       !this.loginInProgress && !this.authKeyLoginVisible;
   }
 
-  private connectionActionText(): ResourceStr {
+  private connectionActionText(): Resource {
     if (this.vpnSessionController.canRetryBackendStartup()) return $r('app.string.backend_start_retry');
     return this.needsLogin() ? $r('app.string.action_login') : $r('app.string.action_connect');
   }
@@ -4125,11 +4163,13 @@ export struct BridgeStatus {
   }
 
   private homeOnlinePeers(): PeerSummary[] {
-    return this.homePeers().filter((peer: PeerSummary) => this.peerEffectivelyOnline(peer));
+    return PinnedPeers.ordered(this.homePeers().filter((peer: PeerSummary) => this.peerEffectivelyOnline(peer)),
+      this.pinnedPeerKeys);
   }
 
   private homeOfflinePeers(): PeerSummary[] {
-    return this.homePeers().filter((peer: PeerSummary) => !this.peerEffectivelyOnline(peer));
+    return PinnedPeers.ordered(this.homePeers().filter((peer: PeerSummary) => !this.peerEffectivelyOnline(peer)),
+      this.pinnedPeerKeys);
   }
 
   private isDiagnosticDeviceListPeer(peer: PeerSummary): boolean {
@@ -4193,7 +4233,7 @@ export struct BridgeStatus {
       : $r('app.string.connection_disconnected');
   }
 
-  private peerCardStatus(peer: PeerSummary): ResourceStr {
+  private peerCardStatus(peer: PeerSummary): Resource {
     if (!this.peerEffectivelyOnline(peer)) {
       return $r('app.string.peer_offline');
     }
@@ -4202,7 +4242,7 @@ export struct BridgeStatus {
     }
     const state: DeviceStreamingState = this.streamingState(peer.key);
     const path: PeerPathResult = state.path;
-    if (state.checking || path.checkedAt <= 0) {
+    if (path.checkedAt <= 0) {
       return $r('app.string.device_connection_connecting');
     }
     if (path.type === 'direct') {
@@ -4228,30 +4268,46 @@ export struct BridgeStatus {
   @Builder
   private PeerCardStatusText(peer: PeerSummary) {
     Stack({ alignContent: Alignment.End }) {
-      ForEach([this.peerCardStatusKey(peer)], (_statusKey: string) => {
-        Text(this.peerCardStatus(peer))
-          .fontSize(12)
-          .fontColor(this.peerEffectivelyOnline(peer) ? $r('sys.color.font_secondary') :
-            $r('app.color.status_offline'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .textAlign(TextAlign.End)
-          .width('100%')
-          .transition(
-            TransitionEffect.asymmetric(
-              TransitionEffect.OPACITY.animation({
-                duration: MotionTokens.duration(STATUS_CROSS_FADE_MS), curve: MotionTokens.curve()
-              }),
-              TransitionEffect.OPACITY.animation({
-                duration: MotionTokens.duration(STATUS_CROSS_FADE_MS), curve: MotionTokens.curve()
-              })
+      if (this.measuringPeerKeys.includes(peer.key)) {
+        LoadingProgress().width(16).height(16).color($r('sys.color.icon_secondary'))
+      } else {
+        ForEach([this.peerCardStatusKey(peer)], (_statusKey: string) => {
+          Text(this.peerCardStatus(peer))
+            .fontSize(12)
+            .fontColor(this.peerEffectivelyOnline(peer) ? $r('sys.color.font_secondary') :
+              $r('app.color.status_offline'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .textAlign(TextAlign.End)
+            .width('100%')
+            .transition(
+              TransitionEffect.asymmetric(
+                TransitionEffect.OPACITY.animation({
+                  duration: MotionTokens.duration(STATUS_CROSS_FADE_MS), curve: MotionTokens.curve()
+                }),
+                TransitionEffect.OPACITY.animation({
+                  duration: MotionTokens.duration(STATUS_CROSS_FADE_MS), curve: MotionTokens.curve()
+                })
+              )
             )
-          )
-      }, (statusKey: string) => statusKey)
+        }, (statusKey: string) => statusKey)
+      }
     }
     .width(132)
-    .height(20)
+    .height(28)
     .align(Alignment.End)
+    .hitTestBehavior(this.canMeasurePeer(peer) ? HitTestMode.Default : HitTestMode.None)
+    .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+    .accessibilityText(this.peerCardStatus(peer))
+    .accessibilityDescription(this.canMeasurePeer(peer) ? $r('app.string.peer_measure_latency') :
+      $r('app.string.peer_action_view_details'))
+    .onClick(() => {
+      if (this.canMeasurePeer(peer)) void this.measurePeer(peer.key);
+    })
+  }
+
+  private canMeasurePeer(peer: PeerSummary): boolean {
+    return this.isConnected() && this.peerEffectivelyOnline(peer) && !this.isDiagnosticDeviceListPeer(peer);
   }
 
   private peerUsesSelectedExitNode(peer: PeerSummary): boolean {
@@ -5580,6 +5636,12 @@ export struct BridgeStatus {
               online: this.peers.some((current: PeerSummary) => current.key === peer.key && current.online),
               meshConnected: this.isConnected(),
               path: this.streamingState(peer.key).path,
+              pinned: this.pinnedPeerKeys.includes(peer.key),
+              measuring: this.measuringPeerKeys.includes(peer.key),
+              onTogglePin: (): void => this.withCurrentDeviceDetailPeer(peer.key,
+                (current: PeerSummary): void => this.togglePinnedPeer(current.key)),
+              onMeasure: (): void => this.withCurrentDeviceDetailPeer(peer.key,
+                (current: PeerSummary): void => { void this.measurePeer(current.key); }),
               tailscaleAddress: this.deviceDetailAddress(peer.key),
               magicDnsName: this.deviceDetailMagicDnsName(peer.key),
               exitNodeCapable: this.deviceDetailExitNodeCapable(peer.key),
@@ -6280,6 +6342,15 @@ export struct BridgeStatus {
   @Builder
   private PeerContextMenu(peer: PeerSummary) {
     Menu() {
+      if (!this.isDiagnosticDeviceListPeer(peer)) {
+        MenuItem({ content: this.pinnedPeerKeys.includes(peer.key) ?
+          $r('app.string.peer_unpin') : $r('app.string.peer_pin') })
+          .onClick(() => this.togglePinnedPeer(peer.key))
+        if (this.isConnected() && this.peerEffectivelyOnline(peer)) {
+          MenuItem({ content: $r('app.string.peer_measure_latency') })
+            .onClick(() => { void this.measurePeer(peer.key); })
+        }
+      }
       if (this.primaryTailscaleAddress(peer.addresses).length > 0) {
         MenuItem({ content: $r('app.string.peer_copy_ip') })
           .onClick(() => this.copyDeviceValue(this.primaryTailscaleAddress(peer.addresses),
@@ -6337,6 +6408,10 @@ export struct BridgeStatus {
 
       Column({ space: 3 }) {
         Row({ space: 8 }) {
+          if (this.pinnedPeerKeys.includes(peer.key)) {
+            Text($r('app.string.peer_pinned'))
+              .fontSize(11).fontColor($r('sys.color.font_emphasize'))
+          }
           Text(this.peerDisplayName(peer.name))
             .fontSize(14)
             .fontColor($r('sys.color.font_primary'))
@@ -6379,6 +6454,10 @@ export struct BridgeStatus {
       (this.hoveredPeerKey === peer.key ? $r('app.color.surface_hover') : this.groupBackground()))
     .borderRadius(UiTokens.CARD_RADIUS)
     .id('home-peer-' + this.nodeNameSlug(peer.key))
+    .onVisibleAreaChange([0.01], (_expanding: boolean, ratio: number) => {
+      this.peerIntegrationController.setPeerVisible(peer.key, ratio >= 0.01);
+    })
+    .onDisAppear(() => this.peerIntegrationController.setPeerVisible(peer.key, false))
     .onHover((isHover: boolean) => {
       this.hoveredPeerKey = isHover ? peer.key : (this.hoveredPeerKey === peer.key ? '' : this.hoveredPeerKey);
     })
@@ -6635,6 +6714,12 @@ export struct BridgeStatus {
               online: this.peerEffectivelyOnline(peer),
               meshConnected: this.isConnected(),
               path: this.streamingState(peer.key).path,
+              pinned: this.pinnedPeerKeys.includes(peer.key),
+              measuring: this.measuringPeerKeys.includes(peer.key),
+              onTogglePin: (): void => this.withExpandedPeer(peer.key,
+                (current: PeerSummary): void => this.togglePinnedPeer(current.key)),
+              onMeasure: (): void => this.withExpandedPeer(peer.key,
+                (current: PeerSummary): void => { void this.measurePeer(current.key); }),
               tailscaleAddress: this.primaryTailscaleAddress(peer.addresses),
               magicDnsName: this.deviceDetailMagicDnsName(peer.key),
               exitNodeCapable: peer.exitNode === true,

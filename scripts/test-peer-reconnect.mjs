@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
-import { loadEtsModules, readEtsSource } from './helpers/ets-vm-loader.mjs';
+import { createMemoryFileIo, loadEtsModules, readEtsSource } from './helpers/ets-vm-loader.mjs';
 
 const bridgeSource = readFileSync(new URL('../entry/src/main/ets/components/BridgeStatus.ets', import.meta.url), 'utf8')
   .replace(/\r\n/g, '\n');
@@ -47,7 +47,7 @@ function loadControllers(scope) {
   loadEtsModules(['services/VpnSessionController', 'services/PeerIntegrationController'], scope);
 }
 
-const peer = (online = true) => ({ key: 'peer-test', online, addresses: ['100.64.0.1'] });
+const peer = (online = true) => ({ key: 'peer-test', online, os: 'android', addresses: ['100.64.0.1'] });
 
 function fixture() {
   const clock = { now: 10000 };
@@ -262,6 +262,8 @@ function fixture() {
   });
 
   const c = {
+    controller: peerCtrl,
+    peerHost,
     isConnected: () => true,
     isConnecting: () => false,
     peerEffectivelyOnline: p => shellMethods.peerEffectivelyOnline(p),
@@ -284,7 +286,7 @@ function fixture() {
     'streamingRequestIds', 'mediaRequestIds', 'peerServiceRefreshOwners',
     'autoProbedPeerSessions', 'autoSunshineFailureCounts', 'autoMediaFailureCounts',
     'peerServiceRefreshInFlight', 'sunshineProbeService', 'peerPathService',
-    'mediaServiceProbeService', 'homeLatencyRefreshInFlight', 'refreshPeerServices'
+    'mediaServiceProbeService', 'pathRequests', 'refreshPeerServices'
   ]) {
     Object.defineProperty(c, key, {
       get: () => peerCtrl[key],
@@ -386,9 +388,79 @@ for (const scenario of ['offline', 'new_session', 'new_lifecycle', 'cancelled', 
       errorMessage: scenario === 'cancelled' ? 'cancelled' : 'no_response' });
     await flush();
     assert.equal(c.streamingStates.length, 0);
-    assert.equal(c.homeLatencyRefreshInFlight, false);
+    assert.equal(c.pathRequests.size, 0);
   });
 }
+
+test('pinned peers stay scoped to the active profile and keep the relative device order', () => {
+  const mem = createMemoryFileIo();
+  const scope = { fileIo: mem.fileIo };
+  loadEtsModules(['services/AtomicFileStore', 'services/PinnedPeers'], scope);
+  const pins = scope.PinnedPeers;
+  const keys = [1, 2, 3, 4].map(i => 'peer-' + String(i).padStart(16, '0'));
+  pins.toggle('/a', keys[3]);
+  pins.toggle('/a', keys[1]);
+  assert.equal(pins.read('/b').length, 0);
+  const peers = keys.map(key => ({ key }));
+  assert.deepEqual([...pins.ordered(peers, pins.read('/a'))], [peers[1], peers[3], peers[0], peers[2]]);
+  assert.deepEqual([...pins.toggle('/a', keys[1])], [keys[3]]);
+  assert.throws(() => pins.toggle('/a', 'unsafe/id'));
+  mem.files.set('/b/pinned-peers.json', 'invalid');
+  assert.throws(() => pins.toggle('/b', keys[1]));
+  assert.equal(mem.files.get('/b/pinned-peers.json'), 'invalid');
+});
+
+test('home polling observes detail, favorite, visible and ordinary peer intervals, and skips offline peers', async () => {
+  const { c, clock } = fixture();
+  const keys = ['favorite', 'fold', 'other', 'focus', 'offline'];
+  c.peers = keys.map(key => ({ ...peer(key !== 'offline'), key }));
+  c.peerHost.isPeerPinned = key => key === 'favorite';
+  c.peerHost.isPeerFocused = key => key === 'focus';
+  c.controller.setPeerVisible('fold', true);
+  const calls = [];
+  let now = 100000;
+  c.peerPathService.probe = async key => { calls.push(key); return { type: 'direct', checkedAt: now }; };
+  for (const [at, expected] of [[100000, keys.slice(0, 4)], [102000, []], [104000, ['focus']],
+    [106000, ['favorite']], [110000, ['fold', 'focus']], [146000, keys.slice(0, 4)]]) {
+    now = at;
+    clock.now = at;
+    c.refreshHomeLatency();
+    await flush();
+    assert.deepEqual(calls.splice(0).sort(), [...expected].sort());
+  }
+});
+
+test('an automatic service scan respects a recent path while manual refresh forces a measurement', async () => {
+  const { c, clock } = fixture();
+  clock.now = 100000;
+  c.streamingStates = [path(c, 'direct', 99000)];
+  c.mediaServiceProbeService.probe = async () => ({ state: 'unavailable', checkedAt: clock.now, services: [] });
+  let probes = 0;
+  c.peerPathService.probe = async () => { probes++; return { type: 'derp', checkedAt: 100000 }; };
+  c.controller.refreshPeerServices(peer(), false);
+  await flush();
+  assert.equal(probes, 0);
+  c.controller.refreshPeerServices(peer(), true);
+  await flush();
+  assert.equal(probes, 1);
+  assert.equal(c.streamingState('peer-test').path.type, 'derp');
+});
+
+test('a manual latency check shares a pending path, with no media or service refresh', async () => {
+  const { c } = fixture();
+  let resolve, calls = 0;
+  c.peerPathService.probe = () => { calls++; return new Promise(r => { resolve = r; }); };
+  const promoted = [];
+  c.peerPathService.prioritize = key => promoted.push(key);
+  c.refreshPeerServices = () => assert.fail('unexpected full service scan');
+  c.refreshHomeLatency();
+  const tap = c.controller.measurePeerLatency('peer-test');
+  assert.deepEqual(promoted, ['peer-test']);
+  assert.equal(calls, 1);
+  resolve({ type: 'direct', checkedAt: 100, latencyMs: 7 });
+  await tap;
+  assert.equal(c.streamingState('peer-test').path.latencyMs, 7);
+});
 
 test('home polling retries an online peer despite an old unreachable path', async () => {
   const { c } = fixture();

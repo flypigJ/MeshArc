@@ -1,5 +1,11 @@
 {
   "string": [
+    {"name": "peer_pin", "value": "Pin"},
+    {"name": "peer_unpin", "value": "Unpin"},
+    {"name": "peer_pinned", "value": "Pinned"},
+    {"name": "peer_pin_failed", "value": "Couldn't save pinned devices"},
+    {"name": "peer_measure_latency", "value": "Ping"},
+    {"name": "peer_measuring", "value": "Pinging…"},
     {"name": "backend_start_retry", "value": "Retry initialization"},
     {"name": "backend_start_recovering", "value": "Restarting the local service…"},
     {"name": "backend_start_timeout", "value": "Initialization timed out. Check the network or retry."},

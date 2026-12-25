@@ -36,8 +36,14 @@ export class PeerPathService {
     this.coordinator.cancel(peerKey);
   }
 
-  async probe(peerKey: string, vpnConnected: boolean, force: boolean = false): Promise<PeerPathResult> {
+  prioritize(peerKey: string, priority: number): void {
+    this.coordinator.prioritize(peerKey, priority);
+  }
+
+  async probe(peerKey: string, vpnConnected: boolean, force: boolean = false,
+    priority: number = 0): Promise<PeerPathResult> {
     const runOptions: PeerProbeRunOptions<PeerPathResult> = {
+      priority: priority,
       checkedAt: (cached: PeerPathResult): number => cached.checkedAt,
       cacheTtl: (cached: PeerPathResult): number =>
         cached.type === 'direct' ? CACHE_TTL_MS : TRANSIENT_CACHE_TTL_MS,

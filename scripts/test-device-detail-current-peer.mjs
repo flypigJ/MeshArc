@@ -47,6 +47,9 @@ function fixture() {
   const initial = peer();
   const state = {
     peers: [initial], selectedPeerKey: initial.key, appShellReady: true, deviceDetailVisible: true,
+    pinnedPeerKeys: [], measuringPeerKeys: [],
+    togglePinnedPeer(key) { this.calls.push(['pin', key]); },
+    measurePeer(key) { this.calls.push(['ping', key]); },
     tailnetDnsEnabled: true, appLockRequired: false, appLockAuthenticating: false,
     deviceDetailServiceRefreshInFlight: false, transferProtocolRefreshing: false, calls: [], copies: [],
     isConnected: () => true, canOpenContextGuide: () => true,
@@ -63,6 +66,17 @@ function fixture() {
   };
   return { state, initial, props: sandbox.detailProps.call(state, initial), render: () => sandbox.detailProps.call(state, initial) };
 }
+
+test('pin and ping target the displayed peer and cannot act on a stale sheet', () => {
+  const { state, props, render } = fixture();
+  props.onTogglePin(); props.onMeasure();
+  state.pinnedPeerKeys = ['p1']; state.measuringPeerKeys = ['p1'];
+  assert.equal(render().pinned, true);
+  assert.equal(render().measuring, true);
+  state.selectedPeerKey = 'replacement';
+  props.onTogglePin(); props.onMeasure();
+  assert.deepEqual(state.calls, [['pin', 'p1'], ['ping', 'p1']]);
+});
 
 test('saved device actions resolve the current peer instead of the initial ForEach object', () => {
   const { state, props } = fixture(); const current = peer({ name: 'current-device', addresses: ['100.64.0.2'], online: false });

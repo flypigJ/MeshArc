@@ -1,5 +1,11 @@
 {
   "string": [
+    {"name": "peer_pin", "value": "置顶"},
+    {"name": "peer_unpin", "value": "取消置顶"},
+    {"name": "peer_pinned", "value": "已置顶"},
+    {"name": "peer_pin_failed", "value": "未能保存置顶设备"},
+    {"name": "peer_measure_latency", "value": "测延迟"},
+    {"name": "peer_measuring", "value": "测速中…"},
     {"name": "backend_start_retry", "value": "重新初始化"},
     {"name": "backend_start_recovering", "value": "正在重新启动本地服务…"},
     {"name": "backend_start_timeout", "value": "初始化超时，请检查网络或重试。"},

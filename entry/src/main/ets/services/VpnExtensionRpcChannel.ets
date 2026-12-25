@@ -51,6 +51,7 @@ export interface VpnRawRpcEnvelope {
 }
 
 export interface PeerProbeRunOptions<T> {
+  priority?: number;
   checkedAt: (cached: T) => number;
   cacheTtl: (cached: T) => number;
   cancelledResult: () => T;
@@ -70,6 +71,8 @@ interface RawRpcResponseCandidate {
 
 interface WaitingProbe {
   peerKey: string;
+  priority: number;
+  queuedAt: number;
   start: (slot: number) => void;
 }
 
@@ -408,6 +411,10 @@ export class PeerProbeCoordinator<T> {
   cancel(peerKey: string): void {
     this.inFlight.delete(peerKey);
     this.requestIds.set(peerKey, (this.requestIds.get(peerKey) ?? 0) + 1);
+    // Complete queued requests immediately, without taking a live RPC slot.
+    for (let i = this.waiting.length - 1; i >= 0; i--) {
+      if (this.waiting[i].peerKey === peerKey) this.waiting.splice(i, 1)[0].start(-1);
+    }
   }
 
   nextExtensionRequestId(): number {
@@ -426,12 +433,14 @@ export class PeerProbeCoordinator<T> {
         return existing.promise;
       }
     }
-    const taskPromise: Promise<T> = this.acquireSlot(peerKey).then((slot: number) =>
-      this.executeProbe(peerKey, eligibleForCache, force, generation, options, slot).finally(() => {
+    const taskPromise: Promise<T> = this.acquireSlot(peerKey, options.priority ?? 0).then((slot: number) => {
+      if (slot < 0) return options.cancelledResult();
+      return this.executeProbe(peerKey, eligibleForCache, force, generation, options, slot).finally(() => {
         this.activePeers.delete(peerKey);
         this.freeSlots.push(slot);
         this.dispatch();
-      }));
+      });
+    });
     if (eligibleForCache && !force) {
       const entry: InFlightProbeEntry<T> = { generation: generation, promise: taskPromise };
       this.inFlight.set(peerKey, entry);
@@ -471,9 +480,14 @@ export class PeerProbeCoordinator<T> {
     return parsed;
   }
 
-  private acquireSlot(peerKey: string): Promise<number> {
+  prioritize(peerKey: string, priority: number): void {
+    const job = this.waiting.find((item: WaitingProbe) => item.peerKey === peerKey);
+    if (job !== undefined) job.priority = Math.max(job.priority, priority);
+  }
+
+  private acquireSlot(peerKey: string, priority: number): Promise<number> {
     return new Promise<number>((resolve: (slot: number) => void) => {
-      const job: WaitingProbe = { peerKey: peerKey, start: resolve };
+      const job: WaitingProbe = { peerKey: peerKey, start: resolve, priority: priority, queuedAt: Date.now() };
       this.waiting.push(job);
       this.dispatch();
     });
@@ -482,7 +496,21 @@ export class PeerProbeCoordinator<T> {
   private dispatch(): void {
     // Skip busy peers so a repeated refresh cannot block unrelated devices.
     while (this.freeSlots.length > 0) {
-      const index: number = this.waiting.findIndex((job: WaitingProbe) => !this.activePeers.has(job.peerKey));
+      let index: number = -1;
+      let highest: number = -1;
+      const now: number = Date.now();
+      for (let i = 0; i < this.waiting.length; i++) {
+        const candidate: WaitingProbe = this.waiting[i];
+        if (this.activePeers.has(candidate.peerKey)) continue;
+        // Give old automatic probes a turn even with continuous scrolling.
+        // User actions remain ahead of them and equal priorities stay FIFO.
+        const priority: number = now - candidate.queuedAt >= 30000 ? Math.max(3, candidate.priority) :
+          candidate.priority;
+        if (priority > highest) {
+          highest = priority;
+          index = i;
+        }
+      }
       if (index < 0) {
         return;
       }

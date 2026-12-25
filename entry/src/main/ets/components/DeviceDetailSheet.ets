@@ -22,6 +22,10 @@ export struct DeviceDetailSheet {
   @Prop online: boolean = false;
   @Prop meshConnected: boolean = false;
   @Prop path: PeerPathResult = { type: 'unknown', checkedAt: 0 };
+  @Prop pinned: boolean = false;
+  @Prop measuring: boolean = false;
+  onTogglePin: () => void = (): void => {};
+  onMeasure: () => void = (): void => {};
   @Prop tailscaleAddress: string = '';
   @Prop magicDnsName: string = '';
   @Prop exitNodeCapable: boolean = false;
@@ -255,16 +259,6 @@ export struct DeviceDetailSheet {
       return $r('app.string.device_path_unreachable');
     }
     return $r('app.string.device_status_unknown');
-  }
-
-  @Builder
-  private SectionTitle(title: ResourceStr) {
-    Text(title)
-      .fontSize(UiTokens.SECTION_TITLE_SIZE)
-      .fontWeight(FontWeight.Medium)
-      .fontColor($r('sys.color.font_primary'))
-      .width('100%')
-      .padding({ left: 4, top: 4, bottom: 0 })
   }
 
   @Builder
@@ -555,7 +549,18 @@ export struct DeviceDetailSheet {
       .borderRadius(UiTokens.CARD_RADIUS)
       .clip(true)
 
-      this.SectionTitle($r('app.string.device_detail_network_title'))
+      Row() {
+        Text($r('app.string.device_detail_network_title'))
+          .fontSize(UiTokens.SECTION_TITLE_SIZE).fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary')).layoutWeight(1).padding({ left: 4 })
+        Button(this.pinned ? $r('app.string.peer_unpin') : $r('app.string.peer_pin'),
+          { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(40).fontSize(14).onClick(() => this.onTogglePin())
+        Button(this.measuring ? $r('app.string.peer_measuring') : $r('app.string.peer_measure_latency'),
+          { buttonStyle: ButtonStyleMode.TEXTUAL })
+          .height(40).fontSize(14).enabled(this.meshConnected && this.online && !this.measuring)
+          .onClick(() => this.onMeasure())
+      }.width('100%')
       Column({ space: 0 }) {
         this.InfoRow($r('app.string.device_connection_path'), this.pathLabel(), false)
         if (this.tailscaleAddress.length > 0) {
