@@ -17,7 +17,7 @@ const catalogSource = read('entry/src/main/ets/services/FeatureGuideCatalog.ets'
 const sandbox = { $r: name => name };
 vm.runInNewContext(stripTypeScriptTypes(catalogSource.replace(/export /g, '')) +
   '\nglobalThis.sections = FEATURE_GUIDE_SECTIONS; globalThis.policy = TAILDRIVE_READ_ONLY_POLICY;', sandbox);
-const ids = ['connect', 'taildrop', 'taildrive', 'localsend', 'exit', 'subnet', 'media', 'streaming', 'security', 'appearance'];
+const ids = ['connect', 'usecases', 'taildrop', 'taildrive', 'localsend', 'exit', 'subnet', 'media', 'streaming', 'security', 'appearance'];
 const locales = ['base', 'zh_CN'].map(locale =>
   JSON.parse(read('entry/src/main/resources/' + locale + '/element/string.json')).string);
 
@@ -25,6 +25,16 @@ test('offline catalog covers feature families with unique stable ids', () => {
   assert.deepEqual(Array.from(sandbox.sections, section => section.id), ids);
   assert.equal(new Set(sandbox.sections.map(section => section.id)).size, ids.length);
   assert.doesNotMatch(catalogSource + guide, /startAbility|http\.request|child_process|preferences|getPreferences/);
+});
+
+test('the offline getting-started chapter identifies the client, destination and file actions', () => {
+  for (const [index, strings] of locales.entries()) {
+    const body = strings.find(item => item.name === 'feature_guide_usecases_body').value;
+    for (const term of ['Tailscale IP', 'MoonlightOH', 'Sunshine', 'NAS', 'Taildrive',
+      ...(index === 0 ? ['Transfer', 'Files', 'port'] : ['传输', '文件', '端口'])]) {
+      assert.ok(body.includes(term), term);
+    }
+  }
 });
 
 test('guide references resolve in English and Chinese without duplicate keys', () => {
@@ -198,7 +208,7 @@ test('focused tutorial filters sections and keeps advanced examples opt-in', () 
   vm.runInNewContext(stripTypeScriptTypes(method.replace('  private ', 'function ')), context);
   assert.deepEqual(Array.from(context.visibleSections.call({ initialSection: 'taildrive' }), s => s.id), ['taildrive']);
   assert.deepEqual(Array.from(context.visibleSections.call({ initialSection: 'transfer' }), s => s.id), ['taildrop', 'localsend']);
-  assert.equal(context.visibleSections.call({ initialSection: '' }).length, 10);
+  assert.equal(context.visibleSections.call({ initialSection: '' }).length, ids.length);
   assert.match(guide, /advancedSection: string = ''/);
   assert.match(guide, /this.advancedSection === section.id/);
 });

@@ -54,6 +54,15 @@ export const FEATURE_GUIDE_SECTIONS: FeatureGuideSection[] = [
     reference: "https://login.tailscale.com/admin/machines"
   },
   {
+    id: 'usecases',
+    title: $r('app.string.feature_guide_usecases_title'),
+    icon: $r('sys.symbol.link'),
+    body: $r('app.string.feature_guide_usecases_body'),
+    policy: '',
+    commands: '',
+    reference: ''
+  },
+  {
     id: 'taildrop',
     title: $r('app.string.feature_guide_taildrop_title'),
     icon: $r('sys.symbol.share'),

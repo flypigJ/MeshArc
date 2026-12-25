@@ -1,5 +1,7 @@
 {
   "string": [
+    {"name": "feature_guide_usecases_title", "value": "连接后能做什么？"},
+    {"name": "feature_guide_usecases_body", "value": "打开「设备」，点选在线设备并复制它的 Tailscale IP。\n1. 远程桌面。在电脑上开启远程桌面服务，在手机的配套客户端输入该 IP。使用 Sunshine 时，先用 MoonlightOH 配对。\n2. 访问 NAS。在浏览器输入 NAS 的管理地址，使用正确的协议和端口。\n3. 传文件。在「传输」中发送单个文件，或在「文件」中浏览已获授权的 Taildrive 文件夹。"},
     {"name": "vpn_apps_title", "value": "分应用 VPN"},
     {"name": "vpn_apps_scope", "value": "应用范围"},
     {"name": "vpn_apps_default", "value": "默认"},
@@ -19,7 +21,7 @@
     {"name": "vpn_apps_saved", "value": "已保存，下次连接时生效。"},
     {"name": "vpn_apps_failed", "value": "名单保存失败，请核对当前账号后重试。"},
     {"name": "vpn_apps_damaged", "value": "无法读取应用名单，请重新保存名单或恢复默认配置后再连接。"},
-    {"name": "vpn_apps_unavailable", "value": "请在“设置 > 网络连接 > 分应用 VPN”中检查应用名单后重连。"},
+    {"name": "vpn_apps_unavailable", "value": "请在“设置 > 网络与连接 > 分应用 VPN”中检查应用名单后重连。"},
     {"name": "desktop_close_title", "value": "关闭 MeshArc 窗口？"},
     {"name": "desktop_close_hint", "value": "最小化后，可从快捷栏恢复窗口。你可以在“设置 > 后台运行”中更改选择。"},
     {"name": "desktop_minimize", "value": "最小化"},
@@ -2869,7 +2871,7 @@
     },
     {
       "name": "feature_guide_summary",
-      "value": "连接、传输、路由与串流"
+      "value": "远程桌面、访问 NAS 和传文件"
     },
     {
       "name": "feature_guide_intro",
@@ -2889,7 +2891,7 @@
     },
     {
       "name": "feature_guide_connect_body",
-      "value": "1. 在电脑或 NAS 安装 Tailscale，登录同一账号。\n2. 在 MeshArc 登录并点击「连接」，允许系统 VPN 权限。\n3. 点击主页在线设备，复制 IP 或设备名即可访问服务。\n\n提示：「使用 MagicDNS」默认开启，启用后可直接用设备名访问；若后台易断连，可在「设置 → 后台运行」开启增强保活。"
+      "value": "1. 在电脑或 NAS 和 MeshArc 上登录同一网络。使用 Headscale 时，请先核对服务器地址。\n2. 点击「连接」，允许系统 VPN 请求。\n3. 在「设备」中找到在线设备，打开详情并复制其 IP。\n\n「使用 MagicDNS」默认开启。如果设备名无法访问，可先尝试 Tailscale IP。"
     },
     {
       "name": "feature_guide_taildrop_title",
