@@ -1,4 +1,3 @@
-import { fileIo } from '@kit.CoreFileKit';
 import { PeerSummary } from '@tailscale/common';
 import { AtomicFileStore } from './AtomicFileStore';
 
@@ -8,10 +7,9 @@ const MAX_PIN_BYTES: number = 64 * 1024;
 // peer IDs go on disk. A missing device can still return on the next sync.
 export class PinnedPeers {
   static read(root: string): string[] {
-    const path: string = root + '/pinned-peers.json';
-    if (!fileIo.accessSync(path)) return [];
-    if (fileIo.statSync(path).size > MAX_PIN_BYTES) throw new Error('pin_limit');
-    const keys: string[] = JSON.parse(fileIo.readTextSync(path)) as string[];
+    const data: string | undefined = AtomicFileStore.readTextBoundedOrThrow(root + '/pinned-peers.json', MAX_PIN_BYTES);
+    if (data === undefined) return [];
+    const keys: string[] = JSON.parse(data) as string[];
     if (!Array.isArray(keys) || !keys.every((key: string) => PinnedPeers.validKey(key))) {
       throw new Error('invalid_pins');
     }
