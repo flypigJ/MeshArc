@@ -51,6 +51,7 @@ export struct SignInPanel {
   @Prop keyNotice: ResourceStr = '';
   @Prop accountFailed: boolean = false;
   @Prop compact: boolean = false;
+  @State private actionAreaWidth: number = 0;
   @Prop sampleKeyOnly: boolean = false;
   @Prop glowLevel: number = 0;
   @Prop solidBackground: boolean = false;
@@ -134,7 +135,7 @@ export struct SignInPanel {
         Text($$.label)
           .fontSize(16).fontWeight(FontWeight.Medium)
           .fontColor($$.style === ButtonStyleMode.EMPHASIZED ? $r('sys.color.font_on_primary') :
-            $r('sys.color.font_emphasize'))
+            ($$.style === ButtonStyleMode.NORMAL ? $r('sys.color.font_primary') : $r('sys.color.font_emphasize')))
           .textAlign(TextAlign.Center).padding({ top: 10, bottom: 10 })
           .flexShrink(1)
       }
@@ -143,9 +144,55 @@ export struct SignInPanel {
     }
     .id($$.id)
     .constraintSize({ minHeight: 48 })
-    .width('100%')
+    .width(this.sideBySide() ? 'calc(50% - 6vp)' : '100%')
     .enabled($$.enabled)
     .onClick(() => $$.activate())
+  }
+
+  private sideBySide(): boolean {
+    // Two 194 vp buttons and the 12 vp gap must fit inside the optional card.
+    const usable: number = this.actionAreaWidth - (this.solidBackground ? 32 : 0);
+    if (!this.compact || usable < 400) return false;
+    if (this.step === 'edit') return this.serverInput === DEFAULT_CONTROL_SERVER_URL;
+    return this.step === 'key' || this.step === 'ready' || this.step === 'opening';
+  }
+
+  @Builder
+  private ActionPair() {
+    if (this.sideBySide()) {
+      Row({ space: 12 }) {
+        this.PairContent()
+      }
+      .reverse(true)
+      .width('100%')
+    } else {
+      this.PairContent()
+    }
+  }
+
+  @Builder
+  private PairContent() {
+    if (this.step === 'edit') {
+      this.Action({ id: 'control-server-save', label: $r('app.string.control_server_save'),
+        style: ButtonStyleMode.EMPHASIZED, enabled: this.canSwitch && this.serverInput.trim().length > 0,
+        activate: () => this.actions.saveServer() })
+      this.Action({ id: 'control-server-cancel', label: $r('app.string.cancel_action'),
+        style: ButtonStyleMode.TEXTUAL, enabled: this.canSwitch, activate: () => this.actions.editServer() })
+    } else if (this.step === 'key') {
+      this.Action({ id: 'auth-key-submit', style: ButtonStyleMode.EMPHASIZED,
+        label: this.loginBusy ? $r('app.string.auth_key_loading') : $r('app.string.auth_key_submit'),
+        enabled: !this.loginBusy && this.authKeyInput.trim().length > 0, loading: this.loginBusy,
+        activate: () => this.actions.submitKey() })
+      this.Action({ id: 'auth-key-cancel', label: $r('app.string.cancel_action'),
+        style: ButtonStyleMode.TEXTUAL, enabled: !this.loginBusy, activate: () => this.actions.toggleKey() })
+    } else {
+      this.Action({ id: 'account-login', style: ButtonStyleMode.EMPHASIZED,
+        label: this.loginBusy ? this.loginPrompt : (this.failure === 'none' ?
+          $r('app.string.signin_open_browser') : $r('app.string.signin_retry_login')),
+        enabled: !this.loginBusy, loading: this.loginBusy, activate: () => this.actions.openBrowser() })
+      this.Action({ id: 'account-auth-key-login', label: $r('app.string.auth_key_login_action'),
+        style: ButtonStyleMode.NORMAL, enabled: !this.loginBusy, activate: () => this.actions.toggleKey() })
+    }
   }
 
   @Builder
@@ -192,10 +239,11 @@ export struct SignInPanel {
 
   @Builder
   private ServerEditor() {
-    Column({ space: 8 }) {
+    Column({ space: 12 }) {
       if (this.serverOptions.length > 1) {
         Select(this.serverOptions)
           .id('control-server-presets')
+          .accessibilityText($r('app.string.signin_server_title'))
           .selected(this.serverIndex)
           .value(this.server === DEFAULT_CONTROL_SERVER_URL ? 'Tailscale' : this.server)
           .width('100%').height(48)
@@ -222,11 +270,7 @@ export struct SignInPanel {
             this.actions.clearServerError();
           } })
       }
-      this.Action({ id: 'control-server-save', label: $r('app.string.control_server_save'),
-        style: ButtonStyleMode.EMPHASIZED, enabled: this.canSwitch && this.serverInput.trim().length > 0,
-        activate: () => this.actions.saveServer() })
-      this.Action({ id: 'control-server-cancel', label: $r('app.string.cancel_action'),
-        style: ButtonStyleMode.TEXTUAL, enabled: this.canSwitch, activate: () => this.actions.editServer() })
+      this.ActionPair()
     }
     .width('100%')
   }
@@ -251,10 +295,11 @@ export struct SignInPanel {
       Select(this.accountChoices())
         .id('account-profile-select')
         .selected(this.accountIndex)
+        .accessibilityText($r('app.string.account_title'))
         .value(this.accounts[this.accountIndex]?.value ?? $r('app.string.account_profile_add'))
         .font({ size: 14 }).fontColor($r('sys.color.font_secondary'))
         .enabled(this.canSwitch)
-        .height(44)
+        .height(48)
         .constraintSize({ maxWidth: '62%' })
         .menuSystemMaterial(LightAppearance.menu(this.glowLevel))
         .onSelect((index: number) => {
@@ -304,12 +349,7 @@ export struct SignInPanel {
       }
       Text($r('app.string.auth_key_privacy'))
         .fontSize(13).fontColor($r('sys.color.font_secondary')).width('100%')
-      this.Action({ id: 'auth-key-submit', style: ButtonStyleMode.EMPHASIZED,
-        label: this.loginBusy ? $r('app.string.auth_key_loading') : $r('app.string.auth_key_submit'),
-        enabled: !this.loginBusy && this.authKeyInput.trim().length > 0, loading: this.loginBusy,
-        activate: () => this.actions.submitKey() })
-      this.Action({ id: 'auth-key-cancel', label: $r('app.string.cancel_action'),
-        style: ButtonStyleMode.TEXTUAL, enabled: !this.loginBusy, activate: () => this.actions.toggleKey() })
+      this.ActionPair()
     }
     .width('100%')
   }
@@ -320,12 +360,7 @@ export struct SignInPanel {
       if (this.failure !== 'none') {
         this.Notice({ id: 'login-handoff-status', message: this.loginError() })
       }
-      this.Action({ id: 'account-login', style: ButtonStyleMode.EMPHASIZED,
-        label: this.loginBusy ? this.loginPrompt : (this.failure === 'none' ?
-          $r('app.string.signin_open_browser') : $r('app.string.signin_retry_login')),
-        enabled: !this.loginBusy, loading: this.loginBusy, activate: () => this.actions.openBrowser() })
-      this.Action({ id: 'account-auth-key-login', label: $r('app.string.auth_key_login_action'),
-        style: ButtonStyleMode.NORMAL, enabled: !this.loginBusy, activate: () => this.actions.toggleKey() })
+      this.ActionPair()
     }
     .width('100%')
   }
@@ -363,5 +398,8 @@ export struct SignInPanel {
     .borderRadius(UiTokens.CARD_RADIUS)
     .backgroundColor(this.solidBackground ? $r('sys.color.comp_background_primary') : Color.Transparent)
     .id('sign-in-panel')
+    .onAreaChange((_old: Area, area: Area) => {
+      this.actionAreaWidth = Number(area.width);
+    })
   }
 }

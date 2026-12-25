@@ -210,6 +210,22 @@ test('login presents one step, with confirmation, recovery and pending authoriza
   assert.equal(layer.signInFailure('Secure Login Pending'), 'none');
 });
 
+test('compact sign-in only pairs two actions when both fit, including the inset surface', () => {
+  const panel = readEtsSource('components/SignInPanel');
+  const method = panel.match(/^  private sideBySide\([\s\S]*?^  }/m)[0];
+  const scope = { DEFAULT_CONTROL_SERVER_URL: 'https://controlplane.tailscale.com' };
+  vm.runInNewContext(compile(method.replace(/^  private /, 'function ')), scope);
+  const pair = extra => scope.sideBySide.call({ compact: true, actionAreaWidth: 448, step: 'ready', ...extra });
+  assert.equal(pair({}), true);
+  assert.equal(pair({ step: 'key' }), true);
+  assert.equal(pair({ compact: false }), false);
+  assert.equal(pair({ actionAreaWidth: 368 }), false);
+  assert.equal(pair({ actionAreaWidth: 410, solidBackground: true }), false);
+  assert.equal(pair({ step: 'edit', serverInput: scope.DEFAULT_CONTROL_SERVER_URL }), true);
+  assert.equal(pair({ step: 'edit', serverInput: 'https://headscale.example.org' }), false);
+  for (const step of ['confirm', 'browser', 'approval', 'retry']) assert.equal(pair({ step }), false);
+});
+
 test('preview uses separate drafts, the real panel and no production operations', () => {
   const sample = readEtsSource('components/SignInPreview');
   assert.match(sample, /SignInPanel\(\{/);
