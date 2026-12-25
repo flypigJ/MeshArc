@@ -1,5 +1,11 @@
 {
   "string": [
+    {"name": "backend_start_retry", "value": "重新初始化"},
+    {"name": "backend_start_recovering", "value": "正在重新启动本地服务…"},
+    {"name": "backend_start_timeout", "value": "初始化超时，请检查网络或重试。"},
+    {"name": "vpn_start_timeout", "value": "VPN 启动超时，请点击重试。"},
+    {"name": "backend_verifying_account", "value": "正在确认账号状态…"},
+    {"name": "backend_unavailable", "value": "暂时无法确认账号状态，请重新初始化。"},
     { "name": "peer_copy_dns", "value": "复制 MagicDNS 名称" },
     { "name": "peer_dns_copied", "value": "已复制 MagicDNS 名称" },
     {

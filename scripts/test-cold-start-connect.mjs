@@ -16,6 +16,8 @@ function createControllerFixture(options = {}) {
     profileId: 'default',
     lifecycleGeneration: 1,
     appInForeground: options.appInForeground ?? true,
+    ready: true,
+    initializing: false,
     connectInProgress: false,
     disconnectInProgress: false,
     connected: false,
@@ -62,11 +64,13 @@ function createControllerFixture(options = {}) {
     },
     connection: {},
     setTimeout(cb, ms) {
+      if (options.clock) return options.clock.set(cb, ms);
       const id = setTimeout(cb, ms);
       timers.add(id);
       return id;
     },
     clearTimeout(id) {
+      if (options.clock) return options.clock.clear(id);
       timers.delete(id);
       clearTimeout(id);
     },
@@ -125,10 +129,10 @@ function createControllerFixture(options = {}) {
     setBackendStatus: s => { state.backendStatus = s; },
     getVpnStatus: () => state.vpnStatus,
     setVpnStatus: s => { state.vpnStatus = s; },
-    isBackendReady: () => true,
-    setBackendReady() {},
-    isBackendInitializationVisible: () => false,
-    setBackendInitializationVisible() {},
+    isBackendReady: () => state.ready,
+    setBackendReady: value => { state.ready = value; },
+    isBackendInitializationVisible: () => state.initializing,
+    setBackendInitializationVisible: value => { state.initializing = value; },
     setDevicesLoading() {},
     hasAuthenticatedSession: () => state.hasAuthenticatedSession,
     setHasAuthenticatedSession: v => { state.hasAuthenticatedSession = v; },
@@ -216,6 +220,7 @@ function createControllerFixture(options = {}) {
   };
 
   const ctrl = new scope.VpnSessionController(host, {
+    startupNetworkMonitor: options.startupNetworkMonitor,
     networkSettingsGateway: {
       readExitNodes: () => '[]',
       readNetworkSettings: () => '{"routeAll":true,"exitNodeAllowLANAccess":false}',
@@ -231,6 +236,128 @@ function createControllerFixture(options = {}) {
   });
   return { mem, scope, state, calls, ctrl };
 }
+
+function startupFixture(options = {}) {
+  const pending = new Map();
+  let id = 0;
+  const clock = {
+    set(cb, ms) { pending.set(++id, { cb, ms }); return id; },
+    clear(timer) { pending.delete(timer); },
+    async fire(predicate) {
+      const pair = [...pending].find(([, task]) => predicate(task.ms));
+      assert.ok(pair, 'missing timer, pending delays ' + [...pending.values()].map(t => t.ms));
+      pending.delete(pair[0]);
+      pair[1].cb();
+      await flush();
+    },
+    deadline() { return clock.fire(ms => ms >= 10000); }
+  };
+  const f = createControllerFixture({ hasAuthenticatedSession: false, ...options, clock });
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = async () => ({
+    status: 'OK | state=Starting | phase=network-timeout', account: {}, taildrop: {}
+  });
+  return { ...f, clock, pending };
+}
+
+test('cold start has one bounded recovery even if a snapshot hangs, and ignores its late sign-out', async () => {
+  const f = startupFixture({ hasAuthenticatedSession: true });
+  const stalled = deferred();
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = () => stalled.promise;
+  f.ctrl.startBackend();
+  await f.clock.fire(ms => ms === 0);
+  await f.clock.deadline();
+  assert.equal(f.calls.stopBackend, 1);
+  assert.equal(f.calls.startBackend.length, 2);
+  stalled.resolve({ status: 'OK | state=NeedsLogin', account: {}, taildrop: {} });
+  await flush();
+  assert.equal(f.state.hasAuthenticatedSession, true);
+  await f.clock.deadline();
+  assert.equal(f.calls.startBackend.length, 2);
+  assert.equal(f.state.initializing, false);
+  assert.match(f.state.backendStatus, /^FAILED .*timeout/);
+  await f.ctrl.refreshOrRecoverBackend(f.state.lifecycleGeneration);
+  assert.equal(f.ctrl.needsLogin(), false);
+  assert.equal(f.ctrl.canRetryBackendStartup(), true);
+  await f.ctrl.retryBackendStartup();
+  assert.equal(f.calls.startBackend.length, 3);
+  assert.equal(f.state.initializing, true);
+  assert.equal(f.calls.startVpnExtension, 0);
+});
+
+test('an explicit authentication result finishes startup and cancels its deadline', async () => {
+  let observing = false;
+  const f = startupFixture({ startupNetworkMonitor: {
+    start() { observing = true; }, stop() { observing = false; }
+  } });
+  f.ctrl.homeReadOnlyGateway.readBackendSnapshot = async () => ({
+    status: 'OK | state=NeedsLogin', account: { addresses: [], deviceName: '', loginName: '' }, taildrop: {}
+  });
+  f.ctrl.startBackend();
+  assert.equal(observing, true);
+  await f.clock.fire(ms => ms === 0);
+  assert.equal(observing, false);
+  assert.equal(f.ctrl.needsLogin(), true);
+  assert.equal(f.state.initializing, false);
+  assert.equal(f.pending.size, 0);
+  assert.equal(f.calls.stopBackend, 0);
+});
+
+test('a hung stop has its own deadline and can be retried without overlapping stop requests', async () => {
+  const stopGate = deferred();
+  const f = startupFixture({ stopGate });
+  f.ctrl.startBackend();
+  await f.clock.deadline();
+  await f.clock.deadline();
+  assert.equal(f.ctrl.isBackendLoading(), false);
+  const retry = f.ctrl.retryBackendStartup();
+  stopGate.resolve('OK | backend stopped');
+  await retry;
+  assert.equal(f.calls.stopBackend, 1);
+  assert.equal(f.calls.startBackend.length, 2);
+});
+
+test('recovery cannot restart a disposed, switched or connected session', async () => {
+  for (const invalidate of [
+    f => f.ctrl.teardownOnDisappear(),
+    f => { f.state.profileId = 'profile-2'; },
+    f => { f.state.vpnStatus = 'OK | state=Running | tun=true'; }
+  ]) {
+    const stopGate = deferred();
+    const f = startupFixture({ stopGate });
+    f.ctrl.startBackend();
+    await f.clock.deadline();
+    invalidate(f);
+    stopGate.resolve('OK | backend stopped');
+    await flush();
+    assert.equal(f.calls.startBackend.length, 1);
+  }
+});
+
+test('manual start without an extension heartbeat releases the command and never claims login expired', async () => {
+  const f = startupFixture();
+  f.ctrl.beginVpnConnection();
+  await flush();
+  const command = f.ctrl.connectCommandId;
+  f.ctrl.requestVpnExtensionStart(command);
+  await flush();
+  await f.clock.deadline();
+  assert.equal(f.ctrl.vpnCommandStateMachine.isActive(command), false);
+  assert.equal(f.state.connectInProgress, false);
+  assert.equal(f.ctrl.isConnecting(), false);
+  assert.equal(f.ctrl.needsLogin(), false);
+  assert.equal(f.ctrl.vpnAutoRecovery.wanted(), false);
+  assert.match(f.state.vpnStatus, /timeout/);
+  f.ctrl.beginVpnConnection();
+  assert.equal(f.state.connectInProgress, true);
+});
+
+test('a preflight failure before an account snapshot does not request re-registration', async () => {
+  const f = startupFixture();
+  f.ctrl.beginVpnConnection();
+  f.ctrl.backendVpnConfigWithRecovery = async () => 'FAILED | VPN config | backend not ready';
+  await f.ctrl.startVpnProbe(f.ctrl.connectCommandId);
+  assert.match(f.state.vpnStatus, /^FAILED .*preflight/);
+});
 
 test('cold-start preflight uses persisted config for matching server and profile when the backend is not ready', async () => {
   const f = createControllerFixture();

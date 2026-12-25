@@ -77,6 +77,7 @@ import {
   sanitizeVpnDiagnosticCount,
   sanitizeVpnDiagnosticToken
 } from '../services/VpnSessionController';
+import { VpnNetworkMonitor } from '../services/VpnNetworkMonitor';
 import { DeviceConnectionInfoPanel } from './DeviceConnectionInfoPanel';
 import { DeviceActionButtons } from './DeviceActionButtons';
 import { CompactConnectedHomeHeader } from './CompactConnectedHomeHeader';
@@ -689,7 +690,11 @@ export struct BridgeStatus {
     }
   };
 
-  private readonly vpnSessionController: VpnSessionController = new VpnSessionController(this.vpnSessionHost);
+  private readonly vpnSessionController: VpnSessionController = new VpnSessionController(this.vpnSessionHost, {
+    startupNetworkMonitor: new VpnNetworkMonitor((event: string, code: number): void => {
+      this.recordDiagnosticEvent(event, 'ui_startup', code);
+    })
+  });
 
   private readonly taildropSessionHost: TaildropSessionHost = {
     getAbilityContext: (): common.UIAbilityContext => this.abilityContext(),
@@ -3006,6 +3011,16 @@ export struct BridgeStatus {
     return this.vpnSessionController.isBackendLoading();
   }
 
+  private accountStatusPending(): boolean {
+    return this.controlServerConfirmed && !this.isAuthenticated() && !this.needsLogin() &&
+      !this.loginInProgress && !this.authKeyLoginVisible;
+  }
+
+  private connectionActionText(): ResourceStr {
+    if (this.vpnSessionController.canRetryBackendStartup()) return $r('app.string.backend_start_retry');
+    return this.needsLogin() ? $r('app.string.action_login') : $r('app.string.action_connect');
+  }
+
   private recordDiagnosticEvent(event: string, phase: string, code: number = 0): void {
     try {
       const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
@@ -3616,7 +3631,8 @@ export struct BridgeStatus {
       return $r('app.string.description_server_required');
     }
     if (this.isBackendLoading()) {
-      return $r('app.string.description_starting');
+      return this.backendStatus.includes('phase=recovering') ?
+        $r('app.string.backend_start_recovering') : $r('app.string.description_starting');
     }
     if (this.isConnected()) {
       return $r('app.string.description_connected');
@@ -3634,6 +3650,8 @@ export struct BridgeStatus {
       return $r('app.string.description_login_required');
     }
     if (this.hasConnectionProblem()) {
+      if (this.backendStatus.includes('backend startup timeout')) return $r('app.string.backend_start_timeout');
+      if (this.vpnStatus.includes('VPN startup timeout')) return $r('app.string.vpn_start_timeout');
       if (this.vpnStatus.includes('code=2203002')) {
         return $r('app.string.description_vpn_conflict_problem');
       }
@@ -5169,6 +5187,7 @@ export struct BridgeStatus {
     if (this.isBackendLoading()) {
       return 'backend-starting';
     }
+    if (this.vpnSessionController.canRetryBackendStartup()) return 'backend-retry';
     if (this.needsLogin()) {
       return 'account-login';
     }
@@ -5204,6 +5223,8 @@ export struct BridgeStatus {
       this.openControlServerSettings();
     } else if (this.isConnected()) {
       this.stopVpnProbe();
+    } else if (this.vpnSessionController.canRetryBackendStartup()) {
+      void this.vpnSessionController.retryBackendStartup();
     } else if (this.needsLogin()) {
       this.openSecureLogin();
     } else {
@@ -5245,7 +5266,7 @@ export struct BridgeStatus {
     .enabled(this.connectionActionEnabled())
     .opacity(this.connectionActionEnabled() ? 1 : 0.65)
     .accessibilityText(this.isConnected() ?
-      $r('app.string.action_disconnect') : $r('app.string.action_connect'))
+      $r('app.string.action_disconnect') : this.connectionActionText())
     .onClick(() => this.runConnectionAction())
   }
 
@@ -6088,9 +6109,13 @@ export struct BridgeStatus {
     Column({ space: 12 }) {
       this.SectionHeader($r('app.string.devices_title'), '')
       Column() {
-        Text($r('app.string.account_profile_unavailable'))
+        Text(this.accountStatusPending() ? this.connectionDescription() : $r('app.string.account_profile_unavailable'))
           .fontSize(14)
           .fontColor($r('sys.color.font_secondary'))
+        if (this.vpnSessionController.canRetryBackendStartup()) {
+          Button($r('app.string.backend_start_retry'))
+            .margin({ top: 12 }).onClick(() => this.runConnectionAction())
+        }
       }
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
@@ -7849,7 +7874,15 @@ export struct BridgeStatus {
       )
       }
 
-      if (!this.isAuthenticated()) {
+      if (this.accountStatusPending()) {
+        Text(this.vpnSessionController.canRetryBackendStartup() ?
+          $r('app.string.backend_unavailable') : $r('app.string.backend_verifying_account'))
+          .fontSize(14).fontColor($r('sys.color.font_secondary')).width('100%')
+        if (this.vpnSessionController.canRetryBackendStartup()) {
+          this.StandardActionButton($r('app.string.backend_start_retry'), 'account-backend-retry',
+            true, this.connectionActionEnabled(), () => this.runConnectionAction())
+        }
+      } else if (!this.isAuthenticated()) {
         Row({ space: 12 }) {
           Stack() {
             Image($r('app.media.tab_home'))
@@ -9367,7 +9400,7 @@ export struct BridgeStatus {
           .fontSize(UiTokens.BODY_SIZE).fontColor($r('sys.color.font_secondary')).lineHeight(20)
           .textAlign(TextAlign.Center).width('100%')
         if (this.transferSetupNotice() === 'connect') {
-          Button(this.needsLogin() ? $r('app.string.action_login') : $r('app.string.action_connect'))
+          Button(this.connectionActionText())
             .fontSize(14).id('transfer-connect-action')
             .enabled(this.connectionActionEnabled())
             .onClick(() => this.runConnectionAction())
@@ -10159,7 +10192,7 @@ export struct BridgeStatus {
       if (!this.isConnected()) {
         Text($r('app.string.transfer_connect_first_description'))
           .fontSize(13).fontColor($r('sys.color.font_secondary'))
-        Button(this.needsLogin() ? $r('app.string.action_login') : $r('app.string.action_connect'))
+        Button(this.connectionActionText())
           .id('system-share-connect')
           .enabled(this.connectionActionEnabled())
           .onClick(() => this.runConnectionAction())
@@ -10254,7 +10287,7 @@ export struct BridgeStatus {
         contentScroller: this.filesScroller,
         onShowFeatureGuide: (section: string) => this.openContextGuide(section),
         onRequestConnection: () => this.runConnectionAction(),
-        connectionActionText: this.needsLogin() ? $r('app.string.action_login') : $r('app.string.action_connect'),
+        connectionActionText: this.connectionActionText(),
         connectionActionAvailable: this.connectionActionEnabled(),
         titleBarPadding: this.contentMargin(),
         materialLevel: this.glowMaterialLevel(),

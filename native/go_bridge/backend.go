@@ -2583,7 +2583,9 @@ func (b *backendController) peerProbe() string {
 
 func (b *backendController) networkChanged(interfaceName string) string {
 	b.mu.Lock()
-	server, ready := b.server, !b.starting && b.externalTun
+	// The pre-VPN UI backend also needs the host's physical route during
+	// control-plane startup. A staged, unattached VPN tunnel is not ready.
+	server, ready := b.server, !b.starting && b.client != nil && (b.externalTun || b.tunDevice == nil)
 	b.mu.Unlock()
 	if server == nil || !ready {
 		return "FAILED | network change | backend unavailable"

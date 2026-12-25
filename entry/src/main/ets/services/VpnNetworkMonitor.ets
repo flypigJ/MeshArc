@@ -18,9 +18,8 @@ interface PhysicalNetwork {
   addressFamilyMask: number;
 }
 
-// PR #11 introduced the host-to-Go network change bridge. Keep it in the VPN
-// process so UI backgrounding does not disconnect the callback. A revision is
-// retained until applied, including events received during an awaited rebind.
+// Each process listens only while it owns a backend. The extension keeps its
+// own subscription when the UI goes away. Revisions survive an awaited rebind.
 export class VpnNetworkMonitor {
   private active: boolean = false;
   private generation: number = 0;
@@ -59,6 +58,7 @@ export class VpnNetworkMonitor {
   }
 
   stop(): void {
+    if (!this.active) return;
     this.active = false;
     this.generation++;
     if (this.healthTimer >= 0) {

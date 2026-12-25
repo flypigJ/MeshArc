@@ -1,5 +1,11 @@
 {
   "string": [
+    {"name": "backend_start_retry", "value": "Retry initialization"},
+    {"name": "backend_start_recovering", "value": "Restarting the local service…"},
+    {"name": "backend_start_timeout", "value": "Initialization timed out. Check the network or retry."},
+    {"name": "vpn_start_timeout", "value": "VPN startup timed out. Tap to retry."},
+    {"name": "backend_verifying_account", "value": "Checking account status…"},
+    {"name": "backend_unavailable", "value": "Account status unavailable. Retry initialization."},
     { "name": "peer_copy_dns", "value": "Copy MagicDNS name" },
     { "name": "peer_dns_copied", "value": "MagicDNS name copied" },
     {

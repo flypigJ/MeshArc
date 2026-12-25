@@ -24,6 +24,24 @@ import (
 	"tailscale.com/types/views"
 )
 
+func TestNetworkChangeReachesReadyUIBackendButNotPendingTunnel(t *testing.T) {
+	// A zero-value server has no NetMon, so a forwarded notification fails
+	// with "refresh unavailable", without actually touching any interface.
+	c := &backendController{server: &tsnet.Server{}, client: &local.Client{}}
+	if got := c.networkChanged("wlan0"); !strings.Contains(got, "refresh unavailable") {
+		t.Fatalf("ready UI backend skipped network change: %s", got)
+	}
+	c.tunDevice = newPendingHarmonyTunDevice(1280)
+	defer c.tunDevice.Close()
+	if got := c.networkChanged("wlan0"); !strings.Contains(got, "backend unavailable") {
+		t.Fatalf("unattached tunnel accepted network change: %s", got)
+	}
+	c.externalTun = true
+	if got := c.networkChanged("rmnet0"); !strings.Contains(got, "refresh unavailable") {
+		t.Fatalf("attached tunnel skipped network change: %s", got)
+	}
+}
+
 func TestStopReleasesProductionStateLease(t *testing.T) {
 	root := privateUpgradeTestDirectory(t)
 	lease, err := prepareEngineStateUpgrade(root)

@@ -21,6 +21,7 @@ import {
 } from './NetworkSettingsGateway';
 import { SettingsPreferencesGateway } from './SettingsPreferencesGateway';
 import { VpnAutoRecovery } from './VpnAutoRecovery';
+import { VpnNetworkMonitor } from './VpnNetworkMonitor';
 import { VPN_APP_STOP_FILE_NAME, VpnStopOrigin } from './VpnStopOrigin';
 import {
   VpnCommandGateway,
@@ -72,6 +73,10 @@ const MIN_CONNECTION_LOADING_MS: number = 250;
 const CONNECTION_START_FRAME_DELAY_MS: number = 32;
 const CONNECTION_POLL_INTERVAL_MS: number = 250;
 const BACKEND_READINESS_POLL_INTERVAL_MS: number = 250;
+const BACKEND_STARTUP_TIMEOUT_MS: number = 20000;
+const BACKEND_STARTUP_TIMEOUT: string = 'FAILED | backend startup timeout';
+const VPN_START_TIMEOUT: string = 'FAILED | VPN startup timeout';
+const MANUAL_CONNECTION_TIMEOUT_MS: number = 90000;
 const VPN_HEARTBEAT_FRESH_MS: number = 5000;
 const VPN_FOREIGN_TAKEOVER_SETTLE_MS: number = 15000;
 const VPN_FOREIGN_TAKEOVER_CONFIRM_POLLS: number = 3;
@@ -151,6 +156,7 @@ export interface VpnSessionDependencies {
   vpnCommandStateMachine?: VpnCommandStateMachine;
   homeReadOnlyRequestGuard?: HomeReadOnlyRequestGuard;
   vpnAutoRecovery?: VpnAutoRecovery;
+  startupNetworkMonitor?: VpnNetworkMonitor;
   systemVpnAbsent?: () => Promise<boolean>;
   systemVpnPresent?: () => Promise<boolean>;
 }
@@ -289,6 +295,7 @@ export class VpnSessionController {
   readonly vpnCommandStateMachine: VpnCommandStateMachine;
   readonly homeReadOnlyRequestGuard: HomeReadOnlyRequestGuard;
   readonly vpnAutoRecovery: VpnAutoRecovery;
+  private readonly startupNetworkMonitor?: VpnNetworkMonitor;
   private readonly systemVpnAbsentFn: () => Promise<boolean>;
   private readonly systemVpnPresentFn: () => Promise<boolean>;
   private readonly exitNodeUpdateQueue: NetworkSettingsUpdateQueue = new NetworkSettingsUpdateQueue();
@@ -301,6 +308,10 @@ export class VpnSessionController {
   connectionStartedAtMs: number = 0;
   lastSelfDisconnectCompletedAtMs: number = 0;
   backendReadinessPollTimer: number = -1;
+  private readinessEpoch: number = 0;
+  private readinessDeadline: number = -1;
+  private connectDeadline: number = -1;
+  private startupStop?: Promise<string>;
   backendRestartDeferred: boolean = false;
   backendRestartDeferredAtMs: number = 0;
   vpnBackendWasRunningBeforeConnect: boolean = false;
@@ -349,6 +360,7 @@ export class VpnSessionController {
     this.vpnCommandStateMachine = deps?.vpnCommandStateMachine ?? new VpnCommandStateMachine();
     this.homeReadOnlyRequestGuard = deps?.homeReadOnlyRequestGuard ?? new HomeReadOnlyRequestGuard();
     this.vpnAutoRecovery = deps?.vpnAutoRecovery ?? new VpnAutoRecovery();
+    this.startupNetworkMonitor = deps?.startupNetworkMonitor;
     this.systemVpnAbsentFn = deps?.systemVpnAbsent ?? ((): Promise<boolean> => VpnAutoRecovery.systemVpnAbsent());
     this.systemVpnPresentFn = deps?.systemVpnPresent ?? ((): Promise<boolean> => VpnAutoRecovery.systemVpnPresent());
   }
@@ -356,7 +368,7 @@ export class VpnSessionController {
   // --- Lifecycle & State Predicates ---
 
   resetOnAppear(filesDir: string): void {
-    this.homeReadOnlyRequestGuard.invalidate();
+    this.invalidateHomeReadGuard();
     this.vpnCommandStateMachine.invalidateLifecycle();
     this.lastConfirmedVpnStatus = '';
     this.lastConfirmedVpnHeartbeatMs = 0;
@@ -378,9 +390,10 @@ export class VpnSessionController {
     this.vpnAutoRecoveryCommandId = 0;
     this.cachedVpnConnectConfig = '';
     this.cachedVpnConnectConfigAtMs = 0;
-    this.homeReadOnlyRequestGuard.invalidate();
+    this.invalidateHomeReadGuard();
     this.vpnCommandStateMachine.invalidateLifecycle();
     this.stopConnectionPolling();
+    this.clearConnectDeadline();
     this.clearConnectionCompletionTimer();
     this.stopBackendReadinessPolling();
     this.stopHealthPolling();
@@ -390,6 +403,7 @@ export class VpnSessionController {
 
   invalidateHomeReadGuard(): void {
     this.homeReadOnlyRequestGuard.invalidate();
+    this.refreshInFlight = false;
   }
 
   setBackendRestartDeferred(deferred: boolean): void {
@@ -445,10 +459,8 @@ export class VpnSessionController {
 
   isConnecting(): boolean {
     const status: string = this.host.getVpnStatus();
-    return this.host.isConnectInProgress() ||
-      status.includes('start requested') ||
-      status.includes('authorization') ||
-      status.includes('starting');
+    return this.host.isConnectInProgress() || (!status.startsWith('FAILED') &&
+      (status.includes('start requested') || status.includes('authorization') || status.includes('starting')));
   }
 
   needsLogin(): boolean {
@@ -463,7 +475,12 @@ export class VpnSessionController {
 
   isBackendLoading(): boolean {
     return this.host.isBackendInitializationVisible() &&
-      !this.host.isBackendReady() && !this.hasConnectionProblem();
+      !this.host.isBackendReady() && !this.host.getBackendStatus().startsWith('FAILED') && !this.isConnected();
+  }
+
+  canRetryBackendStartup(): boolean {
+    return !this.vpnOwnsBackendSnapshot() && this.host.isControlServerConfirmed() &&
+      this.host.getBackendStatus().startsWith('FAILED') && !this.needsLogin();
   }
 
   connectedHomeLayoutActive(): boolean {
@@ -487,6 +504,7 @@ export class VpnSessionController {
 
   canSwitchControlServer(): boolean {
     return !this.host.isControlServerSwitching() && this.backendRestartPromise === undefined &&
+      this.startupStop === undefined &&
       !this.backendRestartDeferred && !this.vpnFailedExtensionRecoveryInFlight &&
       !this.isConnected() && !this.isConnecting() &&
       !this.host.isDisconnectInProgress() && !this.host.isLoginInProgress() &&
@@ -533,7 +551,7 @@ export class VpnSessionController {
         return;
       }
       this.cancelVpnAutoRecovery();
-      this.homeReadOnlyRequestGuard.invalidate();
+      this.invalidateHomeReadGuard();
       this.host.invalidateAccountGuard();
       this.stopBackendReadinessPolling();
       const status: string = await this.vpnCommandGateway.stopBackend();
@@ -582,7 +600,7 @@ export class VpnSessionController {
   }
 
   clearControlServerIpcFiles(filesDir: string): void {
-    this.homeReadOnlyRequestGuard.invalidate();
+    this.invalidateHomeReadGuard();
     this.stopLoginPolling();
     this.cachedVpnConnectConfig = '';
     this.cachedVpnConnectConfigAtMs = 0;
@@ -635,7 +653,7 @@ export class VpnSessionController {
       this.host.setAccountProfiles(before.profiles);
       AccountProfiles.stateRoot(filesDir, serverURL, target);
       this.cancelVpnAutoRecovery();
-      this.homeReadOnlyRequestGuard.invalidate();
+      this.invalidateHomeReadGuard();
       this.host.invalidateAccountGuard();
       this.stopBackendReadinessPolling();
       const status: string = await this.vpnCommandGateway.stopBackend();
@@ -676,16 +694,19 @@ export class VpnSessionController {
       return;
     }
     this.stopLoginPolling();
-    this.homeReadOnlyRequestGuard.invalidate();
+    this.invalidateHomeReadGuard();
     this.finishSecureLogin(this.loginCommandId, 'Secure Login Pending');
   }
 
   // --- Backend Startup, Snapshot & Peer Directory ---
 
-  startBackend(showInitialization: boolean = true, serverSwitchOwner: boolean = false): void {
+  startBackend(showInitialization: boolean = true, serverSwitchOwner: boolean = false,
+    allowRecovery: boolean = true): void {
     if (this.host.isControlServerSwitching() && !serverSwitchOwner) {
       return;
     }
+    this.stopBackendReadinessPolling();
+    this.invalidateHomeReadGuard();
     this.setBackendRestartDeferred(false);
     if (!this.host.isControlServerConfirmed()) {
       this.host.setBackendStatus('Tailscale Backend Stopped | control server not configured');
@@ -725,7 +746,7 @@ export class VpnSessionController {
         this.host.setDevicesLoading(false);
         return;
       }
-      this.startBackendReadinessPolling();
+      this.startBackendReadinessPolling(allowRecovery);
     } catch (error) {
       this.host.recordDiagnosticEvent('backend_start_failed', 'start');
       this.host.setBackendStatus(DiagnosticPrivacy.formatNativeFailure('Tailscale Backend Failed', error));
@@ -736,7 +757,8 @@ export class VpnSessionController {
   }
 
   async refreshBackendStatus(): Promise<void> {
-    if (this.vpnOwnsBackendSnapshot()) {
+    if (this.vpnOwnsBackendSnapshot() || this.startupStop !== undefined ||
+      this.host.getBackendStatus() === BACKEND_STARTUP_TIMEOUT) {
       return;
     }
     if (!this.host.isControlServerConfirmed()) {
@@ -841,7 +863,9 @@ export class VpnSessionController {
       this.host.setBackendInitializationVisible(false);
       this.host.setDevicesLoading(false);
     } finally {
-      this.refreshInFlight = false;
+      if (this.homeReadOnlyRequestGuard.isCurrent(homeReadGeneration)) {
+        this.refreshInFlight = false;
+      }
     }
   }
 
@@ -1001,7 +1025,9 @@ export class VpnSessionController {
         if (this.isConnected()) {
           this.host.resetTaildropSnapshot();
         }
-        this.host.setVpnStatus('HarmonyOS VPN Extension Stopped');
+        if (this.host.getVpnStatus() !== VPN_START_TIMEOUT) {
+          this.host.setVpnStatus('HarmonyOS VPN Extension Stopped');
+        }
         return false;
       }
       const persistedStatus: string = fileIo.readTextSync(statusPath).trim();
@@ -1081,8 +1107,13 @@ export class VpnSessionController {
         this.commitConnectedStatus(visibleStatus);
         return extensionIsLive;
       }
-      this.host.setVpnStatus(!extensionIsLive && visibleStatus.includes('tun=true') ?
-        'HarmonyOS VPN Extension Stopped (previous session ended)' : visibleStatus);
+      if (extensionIsLive || this.host.getVpnStatus() !== VPN_START_TIMEOUT) {
+        const staleSession: boolean = !extensionIsLive &&
+          (visibleStatus.includes('tun=true') || visibleStatus.includes('starting') ||
+            visibleStatus.includes('state=Running'));
+        this.host.setVpnStatus(staleSession ?
+          'HarmonyOS VPN Extension Stopped (previous session ended)' : visibleStatus);
+      }
       this.host.syncHomeTitleCompact(this.connectedHomeLayoutActive());
       if (!visibleStatus.includes('state=Running')) {
         this.host.resetStreamingStatesForDisconnect();
@@ -1379,7 +1410,7 @@ export class VpnSessionController {
     }
     await this.refreshBackendStatus();
     if (generation !== this.host.getLifecycleGeneration() || !this.host.isControlServerConfirmed() ||
-      this.host.isConnectInProgress() || this.host.isDisconnectInProgress() ||
+      this.isBackendLoading() || this.host.isConnectInProgress() || this.host.isDisconnectInProgress() ||
       this.backendRestartDeferred || this.vpnFailedExtensionRecoveryInFlight ||
       this.vpnBackendHandoffInFlight || this.uiBackendPreemptPromise !== undefined ||
       this.refreshVpnProbeStatus() ||
@@ -1692,29 +1723,108 @@ export class VpnSessionController {
     return true;
   }
 
-  startBackendReadinessPolling(): void {
+  startBackendReadinessPolling(allowRecovery: boolean = true): void {
     this.stopBackendReadinessPolling();
-    this.scheduleBackendReadinessPoll(this.host.getLifecycleGeneration(), 0);
+    const generation: number = this.host.getLifecycleGeneration();
+    const epoch: number = this.readinessEpoch;
+    // A pending native snapshot can also stall the poll itself. Keep its
+    // deadline independent and never restart an engine owned by the VPN.
+    if (this.host.isBackendInitializationVisible()) {
+      // Before the extension takes over, the UI process owns the control
+      // connection. Its Go network monitor cannot see the extension's events.
+      this.startupNetworkMonitor?.start();
+      this.readinessDeadline = setTimeout(() => {
+        if (epoch !== this.readinessEpoch || generation !== this.host.getLifecycleGeneration() ||
+          !this.isBackendLoading() || this.vpnOwnsBackendSnapshot()) return;
+        this.stopBackendReadinessPolling();
+        this.invalidateHomeReadGuard();
+        this.host.recordDiagnosticEvent('backend_start_timeout', allowRecovery ? 'initial' : 'retry');
+        this.finishStartupTimeout();
+        if (allowRecovery && this.isAppInForeground()) void this.retryBackendStartup();
+      }, BACKEND_STARTUP_TIMEOUT_MS);
+    }
+    this.scheduleBackendReadinessPoll(generation, 0, epoch);
   }
 
-  scheduleBackendReadinessPoll(generation: number, delayMs: number): void {
+  private finishStartupTimeout(): void {
+    this.host.setBackendStatus(BACKEND_STARTUP_TIMEOUT);
+    this.host.setBackendReady(false);
+    this.host.setBackendInitializationVisible(false);
+    this.host.setDevicesLoading(false);
+  }
+
+  async retryBackendStartup(): Promise<void> {
+    if (!this.canRetryBackendStartup() || this.host.isLoginInProgress() || this.host.isLogoutInProgress() ||
+      this.host.isDiagnosticActionInProgress() || this.vpnFailedExtensionRecoveryInFlight ||
+      this.vpnBackendHandoffInFlight || this.uiBackendPreemptPromise !== undefined) return;
+    this.stopBackendReadinessPolling();
+    this.invalidateHomeReadGuard();
+    const epoch: number = this.readinessEpoch;
+    const generation: number = this.host.getLifecycleGeneration();
+    const control: string = this.host.getControlServerURL();
+    const profile: string = this.host.getAccountProfileId();
+    const current = (): boolean => epoch === this.readinessEpoch && generation === this.host.getLifecycleGeneration() &&
+      this.host.getControlServerURL() === control && this.host.getAccountProfileId() === profile &&
+      this.host.isControlServerConfirmed() && !this.vpnOwnsBackendSnapshot() && !this.host.isLogoutInProgress();
+    this.host.setBackendReady(false);
+    this.host.setBackendInitializationVisible(true);
+    this.host.setBackendStatus('OK | backend starting | phase=recovering');
+    this.host.setDevicesLoading(true);
+    this.host.recordDiagnosticEvent('backend_recovery_requested', 'startup');
+    this.readinessDeadline = setTimeout(() => {
+      if (!current()) return;
+      this.stopBackendReadinessPolling();
+      this.finishStartupTimeout();
+      this.host.recordDiagnosticEvent('backend_start_timeout', 'stop');
+    }, BACKEND_STARTUP_TIMEOUT_MS);
+    // Share an unfinished stop with a subsequent explicit retry. Do not
+    // start a second engine against the same private state while it closes.
+    try {
+      const stop = this.startupStop ?? this.vpnCommandGateway.stopBackend();
+      this.startupStop = stop;
+      const result: string = await stop;
+      if (!current()) return;
+      if (result.startsWith('FAILED')) throw new Error('stop failed');
+      this.startBackend(true, false, false);
+    } catch (_error) {
+      if (current()) {
+        this.stopBackendReadinessPolling();
+        this.finishStartupTimeout();
+        this.host.recordDiagnosticEvent('backend_recovery_failed', 'stop');
+      }
+    } finally {
+      this.startupStop = undefined;
+    }
+  }
+
+  scheduleBackendReadinessPoll(generation: number, delayMs: number, epoch: number): void {
     this.backendReadinessPollTimer = setTimeout(() => {
+      if (epoch !== this.readinessEpoch) return;
       if (generation !== this.host.getLifecycleGeneration() || this.isConnected()) {
+        this.stopBackendReadinessPolling();
         return;
       }
       this.refreshBackendStatus().finally(() => {
+        if (epoch !== this.readinessEpoch) return;
         const status: string = this.host.getBackendStatus();
         if (generation !== this.host.getLifecycleGeneration() || this.host.isBackendReady() ||
-          status.startsWith('FAILED') || status.startsWith('STOPPED')) {
+          this.isConnected() ||
+          status.startsWith('FAILED') || (status.startsWith('STOPPED') && !this.isBackendLoading())) {
           this.stopBackendReadinessPolling();
           return;
         }
-        this.scheduleBackendReadinessPoll(generation, BACKEND_READINESS_POLL_INTERVAL_MS);
+        this.scheduleBackendReadinessPoll(generation, BACKEND_READINESS_POLL_INTERVAL_MS, epoch);
       });
     }, delayMs);
   }
 
   stopBackendReadinessPolling(): void {
+    this.readinessEpoch++;
+    this.startupNetworkMonitor?.stop();
+    if (this.readinessDeadline >= 0) {
+      clearTimeout(this.readinessDeadline);
+      this.readinessDeadline = -1;
+    }
     if (this.backendReadinessPollTimer >= 0) {
       clearTimeout(this.backendReadinessPollTimer);
       this.backendReadinessPollTimer = -1;
@@ -1723,9 +1833,33 @@ export class VpnSessionController {
 
   setConnectInProgress(inProgress: boolean): void {
     if (inProgress) {
-      this.homeReadOnlyRequestGuard.invalidate();
+      this.invalidateHomeReadGuard();
+    } else {
+      this.clearConnectDeadline();
     }
     this.host.setConnectInProgressState(inProgress);
+  }
+
+  private clearConnectDeadline(): void {
+    if (this.connectDeadline >= 0) {
+      clearTimeout(this.connectDeadline);
+      this.connectDeadline = -1;
+    }
+  }
+
+  private watchManualStart(commandId: number): void {
+    this.clearConnectDeadline();
+    this.connectDeadline = setTimeout(() => {
+      if (!this.vpnCommandStateMachine.isActive(commandId)) return;
+      this.refreshVpnProbeStatus();
+      if (!this.vpnCommandStateMachine.timeout(commandId)) return;
+      this.stopConnectionPolling();
+      this.clearConnectionCompletionTimer();
+      this.setConnectInProgress(false);
+      this.cancelVpnAutoRecovery();
+      this.host.setVpnStatus(VPN_START_TIMEOUT);
+      this.host.recordDiagnosticEvent('vpn_start_timeout', 'manual');
+    }, MANUAL_CONNECTION_TIMEOUT_MS);
   }
 
   beginVpnConnection(automatic: boolean = false): void {
@@ -1736,11 +1870,13 @@ export class VpnSessionController {
     if (this.host.isConnectInProgress() || this.host.isDisconnectInProgress() || this.isConnecting()) {
       return;
     }
+    if (this.startupStop !== undefined || this.isBackendLoading()) return;
     this.connectCommandId = this.vpnCommandStateMachine.begin(VpnCoreCommand.CONNECT);
     if (this.connectCommandId === 0) {
       return;
     }
     if (!automatic) {
+      if (this.host.getVpnStatus() === VPN_START_TIMEOUT) this.host.setVpnStatus('HarmonyOS VPN Extension Stopped');
       this.vpnAutoRecovery.request(Date.now());
       if (!this.vpnAutoRecovery.save(this.host.getFilesDir())) {
         this.vpnAutoRecovery.cancel();
@@ -1754,6 +1890,7 @@ export class VpnSessionController {
       this.vpnAutoRecoveryStartedAtMs = Date.now();
     }
     this.setConnectInProgress(true);
+    if (!automatic) this.watchManualStart(this.connectCommandId);
     void this.beginVpnConnectionAfterExitNodeUpdate();
   }
 
@@ -1776,6 +1913,7 @@ export class VpnSessionController {
       return;
     }
     if (this.host.isExitNodeStatusFailed()) {
+      this.cancelVpnAutoRecovery();
       this.setConnectInProgress(false);
       return;
     }
@@ -1850,7 +1988,7 @@ export class VpnSessionController {
         this.host.recordDiagnosticEvent('vpn_preflight_failed',
           this.classifyVpnConfigFailurePhase(backendConfig));
         this.cancelVpnAutoRecovery();
-        const needsLogin: boolean = this.needsLogin() || !this.host.hasAuthenticatedSession();
+        const needsLogin: boolean = this.needsLogin();
         this.host.setVpnStatus(needsLogin ? 'Sign in to Tailscale before connecting' :
           'FAILED | VPN preflight | configuration unavailable');
         this.clearConnectionCompletionTimer();
