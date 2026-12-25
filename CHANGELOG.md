@@ -1,5 +1,18 @@
 # MeshArc changelog
 
+## 2.3.0 (200000022) · December 26, 2026
+
+- Confirm the server, select an account and authorize in a browser or with a device auth key. Failed sign-in attempts have a retry action.
+- Time out stalled startup and distinguish an unavailable backend from a signed-out account. Pass physical network changes to the backend before VPN handoff, including for Headscale.
+- Pin devices per account and use **Ping** to refresh latency. Measurements prioritize pinned and visible devices.
+- Send typed text through Taildrop without a file picker. The editor keeps the draft if preparation fails.
+- Select a device for a direct path probe. Review the last path and latency, then share a redacted diagnostic report or save a ZIP locally.
+- On a HarmonyOS PC, choose whether to minimize or quit when closing the window. A hidden window pauses UI polling.
+- Set per-app VPN coverage using bundle names. MeshArc reapplies the list for that server and account on the next connection.
+- Find remote desktop, NAS, file transfer and shared folder examples in the offline guide.
+
+The [GitHub release](https://github.com/flypigJ/MeshArc/releases/tag/v2.3.0) provides unsigned arm64 packages for API 26. Installation requires a compatible signature. See [Getting started](docs/getting-started.md).
+
 ## 1.1.0 (100000003) · September 23, 2026
 
 Tailscale OHOS is now MeshArc. The repository retains the name Tailscale-OHOS.

@@ -4,11 +4,22 @@
 
 A native Tailscale community client for HarmonyOS NEXT.
 
-[![Latest release](https://img.shields.io/github/v/release/flypigJ/Tailscale-OHOS?label=Release&logo=github)](https://github.com/flypigJ/Tailscale-OHOS/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/flypigJ/MeshArc?label=Release&logo=github)](https://github.com/flypigJ/MeshArc/releases/latest)
 [![AppGallery](https://img.shields.io/badge/AppGallery-Download-2563eb)](https://appgallery.huawei.com/app/detail?id=io.github.tailscaleohos)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-blue.svg)](LICENSE)
 
 Connect your HarmonyOS device to your tailnet. Reach your computers and NAS, move files between devices, and open your remote media library.
+
+## What's new in 2.3.0
+
+[Read the changelog](CHANGELOG.md)
+
+- Confirm your server and sign in with a browser or device auth key. Retry a stalled startup without clearing app data.
+- Pin devices, refresh latency on demand and capture a path report for one device.
+- Send text from **Transfer** and keep the draft if preparation fails.
+- Set per-app VPN coverage for each account. On a HarmonyOS PC, choose what happens when you close the window.
+
+The [GitHub packages](https://github.com/flypigJ/MeshArc/releases/latest) are **unsigned**. Use AppGallery for store installation. See [Getting started](docs/getting-started.md) for signing and compatibility.
 
 ## Features
 
@@ -21,24 +32,25 @@ Connect your HarmonyOS device to your tailnet. Reach your computers and NAS, mov
 
 ## Compatibility
 
-The source project targets **HarmonyOS 6.1 / API 23** and **arm64**, with layouts for phones, tablets and 2in1 devices. Check AppGallery for the requirements of the store version. Device testing has primarily used a physical phone.
+The 2.3.0 source and GitHub packages require **HarmonyOS API 26.0.0** and **arm64**. MeshArc adapts to phones, tablets and 2-in-1 PCs. Check AppGallery for the requirements of the store version.
 
-The Tailscale engine is currently pinned to **1.86.5** with the OpenHarmony Go 1.24 toolchain.
+The [engine lock](native/engine-lock.json) pins **Tailscale 1.104.5** and **OpenHarmony Go 1.27.3**.
 
-- MagicDNS is not enabled; use Tailscale IP addresses.
+- **Use MagicDNS** is on by default for new settings. If the tailnet does not provide a name, connect by Tailscale IP.
 - Reconnect manually after restarting your device.
 - Disconnect other system VPNs before connecting.
 
 ## Usage
 
 - [Get MeshArc on AppGallery](https://appgallery.huawei.com/app/detail?id=io.github.tailscaleohos)
-- [Download HAP builds and read release notes](https://github.com/flypigJ/Tailscale-OHOS/releases/latest)
+- [Download unsigned HAP and APP packages and checksums](https://github.com/flypigJ/MeshArc/releases/latest)
 - [Installation and first connection](docs/getting-started.md)
+- [Feature setup: Taildrop, Taildrive, routes and more](docs/feature-setup.md) · [中文开启指南](docs/feature-setup.zh-CN.md)
 - [Build on Windows](docs/development.md) · [Build on macOS](docs/build-macos.md)
 
 ## Contributing
 
-Bug reports, documentation, device testing and focused pull requests are welcome. Read the [contributing guide](CONTRIBUTING.md) and search [existing issues](https://github.com/flypigJ/Tailscale-OHOS/issues) before opening a report.
+Bug reports, documentation, device testing and focused pull requests are welcome. Read the [contributing guide](CONTRIBUTING.md) and search [existing issues](https://github.com/flypigJ/MeshArc/issues) before opening a report.
 
 ## License
 
@@ -51,4 +63,4 @@ MeshArc is licensed under the [BSD 3-Clause License](LICENSE). Third-party compo
 - [LocalSend](https://github.com/localsend/localsend) for the local file-sharing protocol and implementation reference.
 - Everyone testing MeshArc, reporting issues and contributing improvements.
 
-MeshArc is an independent community project and is not affiliated with or endorsed by Tailscale Inc. The app is named MeshArc; this repository retains the name `Tailscale-OHOS`.
+MeshArc is an independent community project and is not affiliated with or endorsed by Tailscale Inc.
