@@ -182,10 +182,10 @@ test('BridgeStatus has zero fileIo/nativeBridge tokens and all extracted control
   }
   assert.deepEqual(nonLiteralResourceCalls, [], 'All $r(...) calls must pass static plain string literals');
 
-  // Verify every TaildropToastKey (41) and PeerIntegrationToastKey (17) union member is statically mapped in BridgeStatus.ets
+  // Verify every transfer and peer toast is statically mapped in BridgeStatus.ets.
   const taildropToastKeys = extractStringUnionLiterals(taildrop.src, 'TaildropToastKey');
   const peerToastKeys = extractStringUnionLiterals(peer.src, 'PeerIntegrationToastKey');
-  assert.equal(taildropToastKeys.length, 41, 'Expected 41 TaildropToastKey members');
+  assert.equal(taildropToastKeys.length, 42, 'Expected 42 TaildropToastKey members');
   assert.equal(peerToastKeys.length, 17, 'Expected 17 PeerIntegrationToastKey members');
   for (const key of [...taildropToastKeys, ...peerToastKeys]) {
     assert.ok(

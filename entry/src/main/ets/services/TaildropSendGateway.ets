@@ -1,4 +1,5 @@
 import { fileIo } from '@kit.CoreFileKit';
+import { AtomicFileStore } from './AtomicFileStore';
 
 export interface PreparedTaildropFile { path: string; name: string; size: number; previewPath: string; }
 export type TaildropPreviewFactory = (name: string, path: string, requestId: number) => Promise<string>;
@@ -11,20 +12,60 @@ const PRIVATE_SANDBOX_BASE_PREFIXES: string[] = [
   '/data/storage/el5/base'
 ];
 
-/** M5 owner for send-side copied-file preparation and cleanup. */
+/** Stage outgoing payloads in request-specific outbox directories. */
 export class TaildropSendGateway {
-  async prepareFiles(uris: string[], outboxRoot: string, requestId: number,
-    sanitizeName: (name: string, index: number) => string,
-    previewFactory: TaildropPreviewFactory,
-    active: () => boolean = (): boolean => true): Promise<PreparedTaildropFile[]> {
-    if (uris.length === 0 || uris.length > 100 || !Number.isSafeInteger(requestId) || requestId <= 0) {
-      throw new Error('Invalid Taildrop staging request.');
+  private static async createRequestDirectory(outboxRoot: string, requestId: number): Promise<string> {
+    if (!Number.isSafeInteger(requestId) || requestId <= 0) {
+      throw new Error('Invalid Taildrop request ID.');
     }
     const requestDir: string = `${outboxRoot}/${requestId}`;
     if (await fileIo.access(requestDir)) {
       throw new Error('Taildrop cache request directory already exists.');
     }
     await fileIo.mkdir(requestDir, true);
+    return requestDir;
+  }
+
+  // Typed text is a new payload. It must never be reopened as an untrusted picker URI.
+  async prepareText(text: string, outboxRoot: string, requestId: number): Promise<PreparedTaildropFile[]> {
+    if (text.trim().length === 0) {
+      throw new Error('Empty Taildrop text.');
+    }
+    const requestDir: string = await TaildropSendGateway.createRequestDirectory(outboxRoot, requestId);
+    const path: string = `${requestDir}/0.taildrop`;
+    const size: number = AtomicFileStore.utf8ByteLength(text);
+    try {
+      const file: fileIo.File = await fileIo.open(path,
+        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.NOFOLLOW);
+      try {
+        if (await fileIo.write(file.fd, text) !== size) {
+          throw new Error('Incomplete Taildrop text write.');
+        }
+      } finally {
+        await fileIo.close(file);
+      }
+      const staged: fileIo.Stat = await fileIo.lstat(path);
+      if (!staged.isFile() || staged.size !== size) {
+        throw new Error('Taildrop text file failed verification.');
+      }
+      const item: PreparedTaildropFile = {
+        path: path, name: `taildrop-text-${requestId}.txt`, size: size, previewPath: ''
+      };
+      return [item];
+    } catch (_error) {
+      TaildropSendGateway.cleanupRequestDirectory(requestDir, []);
+      throw new Error('Taildrop text staging failed.');
+    }
+  }
+
+  async prepareFiles(uris: string[], outboxRoot: string, requestId: number,
+    sanitizeName: (name: string, index: number) => string,
+    previewFactory: TaildropPreviewFactory,
+    active: () => boolean = (): boolean => true): Promise<PreparedTaildropFile[]> {
+    if (uris.length === 0 || uris.length > 100) {
+      throw new Error('Invalid Taildrop staging request.');
+    }
+    const requestDir: string = await TaildropSendGateway.createRequestDirectory(outboxRoot, requestId);
     const prepared: PreparedTaildropFile[] = [];
     try {
       for (let index: number = 0; index < uris.length; index++) {

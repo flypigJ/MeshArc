@@ -107,6 +107,7 @@ export type TaildropToastKey =
   | 'transfer_connect_first_title'
   | 'transfer_file_selection_failed'
   | 'transfer_file_copy_failed'
+  | 'transfer_text_prepare_failed'
   | 'transfer_cancel_failed'
   | 'transfer_retry_choose_content'
   | 'transfer_receive_failed'
@@ -2265,7 +2266,7 @@ export class TaildropSessionController {
   async prepareTaildropFiles(uris: string[], requestId: number): Promise<TaildropSendFile[]> {
     const generation: number = this.host.getLifecycleGeneration();
     const historyMediaRoot: string = this.taildropHistoryMediaRoot();
-    const prepared: TaildropSendFile[] = await this.taildropSendGateway.prepareFiles(
+    return this.taildropSendGateway.prepareFiles(
       uris,
       this.taildropOutboxRoot(),
       requestId,
@@ -2279,10 +2280,6 @@ export class TaildropSessionController {
         this.host.isAppShellReady() && this.host.isConnected() &&
         !this.host.isAppLockRequired() && !this.host.isAppLockAuthenticating()
     );
-    if (generation === this.host.getLifecycleGeneration()) {
-      this.host.onCacheContentsChanged();
-    }
-    return prepared;
   }
 
   cleanupPreparedTaildropFiles(files: TaildropSendFile[]): void {
@@ -2421,49 +2418,38 @@ export class TaildropSessionController {
   sendTaildropText(): void {
     const target: TaildropTargetSummary | undefined = this.taildropTextTarget;
     const text: string = this.host.getTaildropTextInput();
-    if (target === undefined || text.trim().length === 0) {
+    if (target === undefined || !this.host.isTaildropTextEditorVisible() || text.trim().length === 0 ||
+      this.host.isTaildropPreparing()) {
       return;
     }
-    this.host.setTaildropTextEditorVisible(false);
-    this.setTaildropPickerOpen(false);
-    this.queueTaildropText(target, text).catch(() => {
-      this.handleTaildropSelectionFailure();
+    const generation: number = this.host.getLifecycleGeneration();
+    this.queueTaildropSend(target, (requestId: number): Promise<PreparedTaildropFile[]> =>
+      this.taildropSendGateway.prepareText(text, this.taildropOutboxRoot(), requestId),
+      'transfer_text_prepare_failed').then((queued: boolean) => {
+      if (queued && generation === this.host.getLifecycleGeneration() && this.taildropTextTarget === target) {
+        this.closeTaildropTextEditor();
+        this.host.setTaildropTextInput('');
+      }
+    }).catch(() => {
+      if (generation === this.host.getLifecycleGeneration() && this.host.isAppShellReady()) {
+        this.host.showTaildropToast('transfer_text_prepare_failed');
+      }
     });
   }
 
-  async queueTaildropText(target: TaildropTargetSummary, text: string): Promise<void> {
-    const path: string = `${this.host.getCacheDir()}/taildrop-text-${Date.now()}.txt`;
-    let file: fileIo.File | undefined = undefined;
-    try {
-      file = fileIo.openSync(
-        path,
-        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
-      );
-      fileIo.writeSync(file.fd, text);
-      fileIo.closeSync(file);
-      file = undefined;
-      await this.queueTaildropFiles(target, [fileUri.getUriFromPath(path)]);
-    } finally {
-      if (file !== undefined) {
-        try {
-          fileIo.closeSync(file);
-        } catch (_closeError) {
-        }
-      }
-      try {
-        if (fileIo.accessSync(path)) {
-          fileIo.unlinkSync(path);
-        }
-      } catch (_cleanupError) {
-      }
+  async queueTaildropFiles(target: TaildropTargetSummary, uris: string[]): Promise<boolean> {
+    if (uris.length === 0 || uris.length > TAILDROP_MAX_MEDIA_SELECTION) {
+      return false;
     }
+    return this.queueTaildropSend(target, (requestId: number): Promise<TaildropSendFile[]> =>
+      this.prepareTaildropFiles(uris.slice(), requestId), 'transfer_file_copy_failed');
   }
 
-  async queueTaildropFiles(target: TaildropTargetSummary, uris: string[]): Promise<boolean> {
+  private async queueTaildropSend(target: TaildropTargetSummary,
+    prepare: (requestId: number) => Promise<TaildropSendFile[]>, failureKey: TaildropToastKey): Promise<boolean> {
     const transfer: TaildropTransferSummary = this.host.getTaildropTransfer();
     if (!this.host.isAppShellReady() || this.host.isAppLockRequired() ||
-      this.host.isAppLockAuthenticating() || uris.length === 0 ||
-      uris.length > TAILDROP_MAX_MEDIA_SELECTION || !target.online || !this.host.isConnected() ||
+      this.host.isAppLockAuthenticating() || !target.online || !this.host.isConnected() ||
       this.host.getTaildropState() !== 'ready' || this.host.isTaildropPreparing() ||
       transfer.state === 'queued' || transfer.state === 'sending' ||
       this.host.isTaildropReceiveInProgress()) {
@@ -2471,12 +2457,14 @@ export class TaildropSessionController {
     }
     this.host.setTaildropPreparing(true);
     const generation: number = this.host.getLifecycleGeneration();
+    const serverEpoch: number = this.host.getControlServerEpoch();
     this.nextTaildropSendRequestId = Math.max(Date.now(), this.nextTaildropSendRequestId + 1);
     const requestId: number = this.nextTaildropSendRequestId;
     let files: TaildropSendFile[] = [];
     try {
-      files = await this.prepareTaildropFiles(uris.slice(0, TAILDROP_MAX_MEDIA_SELECTION), requestId);
-      if (generation !== this.host.getLifecycleGeneration() || !this.host.isAppShellReady() ||
+      files = await prepare(requestId);
+      if (generation !== this.host.getLifecycleGeneration() || serverEpoch !== this.host.getControlServerEpoch() ||
+        !this.host.isAppShellReady() ||
         this.host.isAppLockRequired() || this.host.isAppLockAuthenticating() ||
         !this.host.isConnected() || this.host.getTaildropState() !== 'ready' ||
         this.host.isTaildropReceiveInProgress() ||
@@ -2484,6 +2472,7 @@ export class TaildropSessionController {
         this.cleanupPreparedTaildropFiles(files);
         return false;
       }
+      this.host.onCacheContentsChanged();
       let totalBytes: number = 0;
       files.forEach((file: TaildropSendFile) => {
         totalBytes += file.size;
@@ -2530,7 +2519,7 @@ export class TaildropSessionController {
     } catch (_error) {
       this.cleanupPreparedTaildropFiles(files);
       if (generation === this.host.getLifecycleGeneration() && this.host.isAppShellReady()) {
-        this.host.showTaildropToast('transfer_file_copy_failed');
+        this.host.showTaildropToast(failureKey);
       }
       return false;
     } finally {

@@ -1,5 +1,6 @@
 {
   "string": [
+    {"name": "transfer_text_prepare_failed", "value": "无法准备文本，请重试"},
     {"name": "feature_guide_usecases_title", "value": "连接后能做什么？"},
     {"name": "feature_guide_usecases_body", "value": "打开「设备」，点选在线设备并复制它的 Tailscale IP。\n1. 远程桌面。在电脑上开启远程桌面服务，在手机的配套客户端输入该 IP。使用 Sunshine 时，先用 MoonlightOH 配对。\n2. 访问 NAS。在浏览器输入 NAS 的管理地址，使用正确的协议和端口。\n3. 传文件。在「传输」中发送单个文件，或在「文件」中浏览已获授权的 Taildrive 文件夹。"},
     {"name": "vpn_apps_title", "value": "分应用 VPN"},

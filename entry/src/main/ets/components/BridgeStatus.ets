@@ -950,6 +950,8 @@ export struct BridgeStatus {
         return $r('app.string.transfer_file_selection_failed');
       case 'transfer_file_copy_failed':
         return $r('app.string.transfer_file_copy_failed');
+      case 'transfer_text_prepare_failed':
+        return $r('app.string.transfer_text_prepare_failed');
       case 'transfer_cancel_failed':
         return $r('app.string.transfer_cancel_failed');
       case 'transfer_retry_choose_content':
@@ -9376,15 +9378,15 @@ export struct BridgeStatus {
 
   @Builder
   private TaildropTextEditorSheet() {
-    Stack({ alignContent: Alignment.BottomEnd }) {
+    Column({ space: 12 }) {
       TextArea({
         text: $$this.taildropTextInput,
         placeholder: $r('app.string.transfer_text_placeholder')
       })
         .width('100%')
-        .height(156)
-        .padding({ left: 12, right: 12, top: 12, bottom: 54 })
-        .fontSize(14)
+        .height(104)
+        .padding(12)
+        .fontSize(16)
         .fontColor($r('sys.color.font_primary'))
         .placeholderColor($r('sys.color.font_secondary'))
         .backgroundColor(this.groupBackground())
@@ -9396,38 +9398,24 @@ export struct BridgeStatus {
           this.taildropTextInputCanSend = value.trim().length > 0;
         })
 
-      Row({ space: 8 }) {
-        this.TaildropTextEditorAction($r('sys.symbol.xmark'), true, () => {
-          this.closeTaildropTextEditor();
-        })
-        this.TaildropTextEditorAction($r('sys.symbol.checkmark'), false, () => this.sendTaildropText())
+      Row({ space: 12 }) {
+        Button($r('app.string.cancel_action'), { buttonStyle: ButtonStyleMode.NORMAL })
+          .id('taildrop-text-cancel')
+          .layoutWeight(1)
+          .constraintSize({ minHeight: 48 })
+          .onClick(() => this.closeTaildropTextEditor())
+        Button($r('app.string.transfer_send_action'), { buttonStyle: ButtonStyleMode.EMPHASIZED })
+          .id('taildrop-text-send')
+          .layoutWeight(1)
+          .constraintSize({ minHeight: 48 })
+          .enabled(this.taildropTextInputCanSend && !this.taildropPreparing)
+          .onClick(() => this.sendTaildropText())
       }
       .width('100%')
-      .justifyContent(FlexAlign.End)
-      .padding({ right: 10, bottom: 10 })
-      .zIndex(1)
     }
     .width('100%')
+    .enabled(!this.taildropPreparing)
     .padding({ left: 12, right: 12, top: 4, bottom: 12 })
-  }
-
-  @Builder
-  private TaildropTextEditorAction(icon: Resource, cancelAction: boolean, action: () => void) {
-    Button({ type: ButtonType.Circle, stateEffect: true }) {
-      SymbolGlyph(icon)
-        .fontSize(18)
-        .fontWeight(FontWeight.Medium)
-        .fontColor([$r('sys.color.icon_primary')])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-    }
-    .width(36)
-    .height(36)
-    .padding(0)
-    .backgroundColor(this.secondaryBackground())
-    .enabled(cancelAction || this.taildropTextInputCanSend)
-    .opacity(cancelAction || this.taildropTextInputCanSend ? 1 : 0.42)
-    .accessibilityText(cancelAction ? $r('app.string.cancel_action') : $r('app.string.transfer_send_action'))
-    .onClick(action)
   }
 
   @Builder

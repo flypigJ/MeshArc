@@ -1,26 +1,21 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
-import vm from 'node:vm';
 import test from 'node:test';
 import { loadEtsModules } from './helpers/ets-vm-loader.mjs';
 
-const vpnCtrlSource=readFileSync(new URL('../entry/src/main/ets/services/VpnSessionController.ets',import.meta.url),'utf8');
-const taildropCtrlSource=readFileSync(new URL('../entry/src/main/ets/services/TaildropSessionController.ets',import.meta.url),'utf8');
-function method(src,name) {
-  const text=src.match(new RegExp('^  (?:private )?(?:async )?'+name+'\\([\\s\\S]*?^  \\}','m'))?.[0];
-  assert.ok(text,name);
-  return text.replace(/^  (?:private )?async /,'async function ').replace(/^  (?:private )?/,'function ');
-}
 function fixture(present=true) {
   let resetCount=0, reads=0;
-  const sandbox={fileIo:{accessSync:()=>present,readTextSync:()=>{reads++;return 'HarmonyOS VPN Extension destroyed';}},
-    VPN_HEARTBEAT_FRESH_MS:5000,TAILDROP_SNAPSHOT_FRESH_MS:10000};
-  loadEtsModules(['@tailscale/common'], sandbox);
-  vm.runInContext(stripTypeScriptTypes(method(vpnCtrlSource,'refreshVpnProbeStatus')),sandbox);
-  vm.runInContext(stripTypeScriptTypes(method(vpnCtrlSource,'refreshPeerSnapshot')),sandbox);
-  vm.runInContext(stripTypeScriptTypes(method(taildropCtrlSource,'refreshTaildropSnapshot')),sandbox);
-  const c={vpnStatus:'HarmonyOS VPN Extension Stopped',
+  const fileIo = {
+    accessSync: () => present,
+    readTextSync: () => { reads++; return 'HarmonyOS VPN Extension destroyed'; }
+  };
+  const vpn = loadEtsModules('services/VpnSessionController', { fileIo });
+  const transfer = loadEtsModules('services/TaildropSessionController', { fileIo });
+  const sandbox = {
+    refreshVpnProbeStatus: vpn.VpnSessionController.prototype.refreshVpnProbeStatus,
+    refreshPeerSnapshot: vpn.VpnSessionController.prototype.refreshPeerSnapshot,
+    refreshTaildropSnapshot: transfer.TaildropSessionController.prototype.refreshTaildropSnapshot
+  };
+  const c={vpnStatus:'HarmonyOS VPN Extension Stopped', vpnAutoRecovery: { wanted: () => false },
     isConnected(){return this.vpnStatus.includes('state=Running');},preserveConfirmedVpnStatus:()=>false,
     processVpnBackendHandoffRequest(){}, resetTrafficMetrics(){},
     taildropTargets:[{key:'peer-test'}],taildropState:'ready',
@@ -53,6 +48,7 @@ test('a real disconnect clears extension state once, even when its status file i
     const f=fixture(present);f.c.vpnStatus='state=Running | tun=true';
     f.sandbox.refreshVpnProbeStatus.call(f.c);
     assert.equal(f.resets(),1);
+    assert.equal(f.c.vpnStatus, present ? 'HarmonyOS VPN Extension destroyed' : 'HarmonyOS VPN Extension Stopped');
     f.c.taildropTargets=[{key:'backend-target'}];f.c.taildropState='ready';
     f.sandbox.refreshVpnProbeStatus.call(f.c);
     assert.equal(f.resets(),1);assert.equal(f.c.taildropTargets.length,1);

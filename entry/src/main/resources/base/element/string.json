@@ -1,5 +1,6 @@
 {
   "string": [
+    {"name": "transfer_text_prepare_failed", "value": "Could not prepare the text. Try again."},
     {"name": "feature_guide_usecases_title", "value": "What can I do once connected?"},
     {"name": "feature_guide_usecases_body", "value": "In Devices, open an online device and copy its Tailscale IP.\n1. Remote desktop. Enable the service on the PC and use its IP in a compatible client. For Sunshine, pair MoonlightOH first.\n2. NAS. Open its web address with the correct port in a browser.\n3. Files. Send a file in Transfer or browse authorized Taildrive shares in Files."},
     {"name": "vpn_apps_title", "value": "Per-app VPN"},

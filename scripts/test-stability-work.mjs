@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import vm from 'node:vm';
 import test from 'node:test';
+import { loadEtsModules } from './helpers/ets-vm-loader.mjs';
 
 const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const poolSource = read('entry/src/main/ets/services/LatestTaskPool.ets');
@@ -21,22 +22,20 @@ function load(source, name, sandbox = {}) {
   return sandbox.Loaded;
 }
 
-const taildropCtrlSource = read('entry/src/main/ets/services/TaildropSessionController.ets');
 test('staged shares are discarded when lifecycle, app lock, connection or peer changes', async () => {
+  const scope = {};
+  loadEtsModules(['services/TaildropSessionController'], scope);
   for (const change of [s=>s.lifecycleGeneration++,s=>s.appLockRequired=true,
     s=>s.connected=false,s=>s.peers=[]]) {
     const gate=deferred(); let submitted=0, cleaned=0;
-    const rawMethod = taildropCtrlSource.match(/^  async queueTaildropFiles\([\s\S]*?^  \}/m)?.[0];
-    assert.ok(rawMethod, 'queueTaildropFiles');
-    const sandbox={TAILDROP_MAX_MEDIA_SELECTION:100};
-    vm.runInNewContext(stripTypeScriptTypes(rawMethod.replace(/^  async /, 'async function ')),sandbox);
     const peer={key:'peer',name:'Peer',online:true};
-    const state={appShellReady:true, lifecycleGeneration:1, nextTaildropSendRequestId:0,
+    const state=Object.assign(Object.create(scope.TaildropSessionController.prototype), {
+      appShellReady:true, lifecycleGeneration:1, nextTaildropSendRequestId:0,
       appLockRequired:false, appLockAuthenticating:false, taildropPreparing:false,
       connected:true, taildropState:'ready', taildropTransfer:{state:'idle'},
       peers:[peer], prepareTaildropFiles:()=>gate.promise,
       taildropOutboxRoot:()=>'/files/outbox',
-      cleanupPreparedTaildropFiles(){cleaned++;},writeTaildropSendRequest(){submitted++;return true;}};
+      cleanupPreparedTaildropFiles(){cleaned++;},writeTaildropSendRequest(){submitted++;return true;}});
     state.host={
       isAppShellReady:()=>state.appShellReady,
       isAppLockRequired:()=>state.appLockRequired,
@@ -49,11 +48,12 @@ test('staged shares are discarded when lifecycle, app lock, connection or peer c
       setTaildropTransfer:t=>{state.taildropTransfer=t;},
       isTaildropReceiveInProgress:()=>false,
       getLifecycleGeneration:()=>state.lifecycleGeneration,
+      getControlServerEpoch:()=>1,
       getTaildropTargets:()=>state.peers,
       setTaildropTransferRate(){}, setTaildropTransferEtaSeconds(){},
       setTaildropCancelPending(){}, showTaildropToast(){}
     };
-    const result=sandbox.queueTaildropFiles.call(state,peer,['file://media/photo']);
+    const result=state.queueTaildropFiles(peer,['file://media/photo']);
     change(state); gate.resolve([{path:'/cache/1',size:4}]);
     assert.equal(await result,false); assert.equal(submitted,0); assert.equal(cleaned,1);
     if(state.lifecycleGeneration===1)assert.equal(state.taildropPreparing,false);
