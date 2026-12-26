@@ -1,5 +1,7 @@
 # Taildrop on HarmonyOS: feasibility and implementation plan
 
+> Historical plan from July 2026 for the 1.86.5 engine. For the released app, see [file transfers](feature-setup.md), [中文功能指南](feature-setup.zh-CN.md) and the [2.3.0 engine lock](https://github.com/flypigJ/MeshArc/blob/v2.3.0/native/engine-lock.json).
+
 ## Conclusion
 
 Taildrop is feasible in this app with the bundled Tailscale 1.86.5 code. The network protocol, PeerAPI receiver, target filtering, retry/resume logic, staging-file manager, and LocalAPI client methods are already present upstream. The main work is platform integration: register the Taildrop extension in the Go binary, bridge requests into the VPN Extension process, and move files between HarmonyOS Picker URIs and the app sandbox.
@@ -23,7 +25,7 @@ Relevant upstream code:
 - [Target eligibility and receive inbox](https://github.com/tailscale/tailscale/blob/v1.86.5/feature/taildrop/ext.go#L277-L410)
 - [Partial-file receive and atomic finalize](https://github.com/tailscale/tailscale/blob/v1.86.5/feature/taildrop/send.go#L61-L164)
 
-## Current `main` status
+## Status in July 2026
 
 Last audited on 2026-07-18. The transfer page is visible in both compact and wide navigation on the development branch. Sending and inbox export are reachable. A HarmonyOS-to-Windows real-device send has passed; background, interruption, and large-file coverage remain release gates.
 

@@ -1,8 +1,13 @@
 # MeshArc changelog
 
+## [2.3.0](docs/releases/2.3.0.md) (200000022) · December 26, 2026
+
+- Fixed known issues.
+- Improved compatibility with HarmonyOS PCs.
+
 ## 1.1.0 (100000003) · September 23, 2026
 
-Tailscale OHOS is now MeshArc. The repository retains the name Tailscale-OHOS.
+Tailscale OHOS is now MeshArc. The repository was named Tailscale-OHOS at the time of this release.
 
 - Added continuous background VPN support and a notification with actual session traffic totals.
 - Improved recovery after temporary status failures and system cancellation, while respecting user dismissal.

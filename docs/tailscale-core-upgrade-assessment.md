@@ -1,8 +1,10 @@
 # Tailscale 内核更新可行性评估
 
+> 这份记录保留 2026 年 9 月的判断。MeshArc 2.3.0 已使用 Tailscale 1.104.5 和 OpenHarmony Go 1.27.3，见[发布版依赖清单](https://github.com/flypigJ/MeshArc/blob/v2.3.0/native/engine-lock.json)、[应用构建说明](development.md)和[独立内核说明](https://github.com/flypigJ/tailscale-ohos-core/blob/main/README.zh-CN.md)。
+
 评估日期：2026-09-23。范围为本项目嵌入的 Tailscale Go 用户态引擎、WireGuard/gVisor 依赖和鸿蒙适配层，不涉及修改 HarmonyOS 系统内核。
 
-> 历史评估：版本、分支和工作区状态均以评估日期为准，不代表最新上游状态。下述补丁记录缺失问题已在 [PR #11](https://github.com/flypigJ/Tailscale-OHOS/pull/11) 中修复；开始升级前仍需重新核对现有补丁与目标版本。
+> 历史评估：版本、分支和工作区状态均以评估日期为准，不代表最新上游状态。下述补丁记录缺失问题已在 [PR #11](https://github.com/flypigJ/MeshArc/pull/11) 中修复；开始升级前仍需重新核对现有补丁与目标版本。
 
 结论：技术上可行，建议推进独立的工具链验证 Milestone；现有环境不能直接升级到最新稳定版。主要障碍是 Go 1.26 的 OpenHarmony 移植，而不是 ArkTS UI。当前证据属于源码和构建配置评估，尚未证明新版可编译或在真机运行。
 
@@ -18,7 +20,7 @@
 
 当前调用关系：ArkTS / VpnExtensionAbility → C++ Node-API → Go C ABI → tsnet / Tailscale 引擎 → 鸿蒙提供的 TUN 文件描述符。这个边界允许保留 UI、路由参数、桥接协议和持久化接口，在 Go 层完成主要迁移。
 
-来源：[当前模块](../native/go_bridge/go.mod)、[构建脚本](../scripts/build-go.ps1)、[上游稳定版](https://github.com/tailscale/tailscale/releases/tag/v1.102.4)、[目标 go.mod](https://github.com/tailscale/tailscale/blob/v1.102.4/go.mod)。
+来源：[当时的模块](https://github.com/flypigJ/MeshArc/blob/v1.1.0/native/go_bridge/go.mod)、[构建脚本](https://github.com/flypigJ/MeshArc/blob/v1.1.0/scripts/build-go.ps1)、[上游稳定版](https://github.com/tailscale/tailscale/releases/tag/v1.102.4)、[目标 go.mod](https://github.com/tailscale/tailscale/blob/v1.102.4/go.mod)。
 
 ## 2. 主要阻碍：Go 1.26 分支尚无鸿蒙适配
 
@@ -33,7 +35,7 @@
 
 需要验证的底层能力包括：arm64 共享库初始化、线程/TLS、CGO 调用、信号和 GC、文件描述符关闭/唤醒、DNS/系统证书、网卡枚举、休眠恢复。标准 Go 自动下载工具链不会自动获得鸿蒙端口；把 `go.mod` 的最低版本强改为 1.24 也不能解决新标准库、语言特性和依赖要求。
 
-来源：[SIG Go 仓库](https://gitcode.com/openharmony-sig/ohos_golang_go)、[固定 Go 1.26 提交](https://gitcode.com/openharmony-sig/ohos_golang_go/commit/3cc00d9c2b8ac231a5432ececa784814cc1eb075)、[本项目资源释放补丁](../patches/ohos-go-interface-resources.patch)、[Go 桥接入口](../native/go_bridge/main.go)。远端核查结果仅代表评估日期和上述提交。
+来源：[SIG Go 仓库](https://gitcode.com/openharmony-sig/ohos_golang_go)、[固定 Go 1.26 提交](https://gitcode.com/openharmony-sig/ohos_golang_go/commit/3cc00d9c2b8ac231a5432ececa784814cc1eb075)、[本项目资源释放补丁](https://github.com/flypigJ/MeshArc/blob/v1.1.0/patches/ohos-go-interface-resources.patch)、[Go 桥接入口](https://github.com/flypigJ/MeshArc/blob/v1.1.0/native/go_bridge/main.go)。远端核查结果仅代表评估日期和上述提交。
 
 ## 3. 新版有利于减少定制补丁
 
@@ -50,7 +52,7 @@ v1.102.4 源码已包含下列能力：
 
 这是源码层面的兼容性判断，不表示上游的新分流行为已经通过鸿蒙真机验证。当前 `UseNetstackForPeerDial` 也不能直接保留在新版 Server 初始化中，需要随上游机制调整。
 
-来源：[新版 tsnet](https://github.com/tailscale/tailscale/blob/v1.102.4/tsnet/tsnet.go)、[新版 netstack](https://github.com/tailscale/tailscale/blob/v1.102.4/wgengine/netstack/netstack.go)、[新版 Taildrop](https://github.com/tailscale/tailscale/blob/v1.102.4/feature/taildrop/localapi.go)、[现有补丁](../patches/tailscale-ohos.patch)。
+来源：[新版 tsnet](https://github.com/tailscale/tailscale/blob/v1.102.4/tsnet/tsnet.go)、[新版 netstack](https://github.com/tailscale/tailscale/blob/v1.102.4/wgengine/netstack/netstack.go)、[新版 Taildrop](https://github.com/tailscale/tailscale/blob/v1.102.4/feature/taildrop/localapi.go)、[现有补丁](https://github.com/flypigJ/MeshArc/blob/v1.1.0/patches/tailscale-ohos.patch)。
 
 ## 4. 已确认的迁移问题
 

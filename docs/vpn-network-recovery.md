@@ -1,7 +1,9 @@
 # VPN network recovery
 
+> Historical investigation on the earlier networking stack. For MeshArc 2.3.0, see the [device path test](troubleshooting.md#test-a-device-path), [中文路径诊断](troubleshooting.zh-CN.md#检查指定设备的路径) and [current test scope](../STATUS.md).
+
 This change integrates the network-recovery contribution from
-[charleypeng's original PR #11](https://github.com/flypigJ/Tailscale-OHOS/pull/11)
+[charleypeng's original PR #11](https://github.com/flypigJ/MeshArc/pull/11)
 with the current application's background-task implementation.
 
 The reported scenario is a phone on cellular data connecting to a computer on

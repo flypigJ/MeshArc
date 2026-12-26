@@ -1,62 +1,58 @@
-# Building on macOS
+# Build a Debug HAP on macOS
 
-`scripts/build.sh` builds the default Debug product on macOS: bootstrap checks
-→ Go c-shared core → hvigor `assembleHap`. It uses the IDE's Hvigor wrapper when
-available, matching the Windows flow without injecting a second Hvigor engine.
+[Development](development.md) · [Source for 2.3.0](https://github.com/flypigJ/MeshArc/tree/v2.3.0) · [Contributing](../CONTRIBUTING.md)
+
+The macOS [build entry](../scripts/build.sh) supports the **default Debug product**. It verifies the SDK, invokes the [Go build](../scripts/build-go.sh) and runs Hvigor `assembleHap`. The script rejects Release and unknown products.
+
+Use the [Windows release workflow](development.md#release-maintenance) for release packaging. The steps below describe the checked-in shell scripts. They require prepared native inputs. A successful macOS native build of this release has not been established by the Windows checks.
 
 ## Prerequisites
 
-- DevEco Studio for Mac (HarmonyOS SDK embedded; the native SDK with
-  `aarch64-linux-ohos` clang/sysroot lives inside the app bundle).
-- A host Go toolchain ≥ 1.22.6 to bootstrap the OpenHarmony Go fork
-  (official `go1.24.5.darwin-arm64.tar.gz` works well).
-- Node.js is taken from DevEco's bundled runtime.
-- Git checkouts of the OpenHarmony Go fork and Tailscale. The scripts verify the
-  complete patches with Git; unrelated local edits do not count as applied patches.
+- Git and DevEco Studio for macOS with the full API 26 Release SDK, including the arm64 native tools and sysroot. The script uses the bundled Node.js runtime and JBR.
+- A dedicated application checkout for [`v2.3.0`](https://github.com/flypigJ/MeshArc/tree/v2.3.0) if you are reproducing that release. Keep the build inputs and any artifacts you want to retain separate from other products.
+- The application's OpenHarmony **Go 1.27.3** source tree and host compiler, and the **Tailscale 1.104.5** source tree with the exact platform, cold-peer and DNS patches in the [engine lock](../native/engine-lock.json). The stock Go binary cannot build this target. The [separate core toolchain](https://github.com/flypigJ/tailscale-ohos-core/blob/main/docs/build.md) has a different identity.
 
-## One-time: build the GOOS=openharmony toolchain
+## Check inputs first
 
-The Gitee mirror of `ohos_golang_go` only carries the old go1.22-based master.
-The maintained go1.24 line lives on GitCode:
+Run from the application root. The usual DevEco location is `/Applications/DevEco-Studio.app/Contents`. Change it if necessary. Set `DEVECO_SDK_HOME` to an alternate SDK root only when it contains `default/openharmony/native`.
 
 ```bash
-git clone --depth 1 -b release-branch.go1.24 \
-  https://gitcode.com/openharmony-sig/ohos_golang_go.git third_party/ohos-go
-git -C third_party/ohos-go apply ../../patches/ohos-go-interface-resources.patch
-cd third_party/ohos-go/src
-GOROOT_BOOTSTRAP=/path/to/go1.24.5.darwin-arm64 GOTOOLCHAIN=local ./make.bash
-cd ../../..
-git clone --depth 1 -b v1.86.5 https://github.com/tailscale/tailscale.git third_party/tailscale
+export DEVECO_STUDIO_HOME=/Applications/DevEco-Studio.app/Contents
+export PATH="$DEVECO_STUDIO_HOME/tools/node/bin:$PATH"
+export OHOS_GO_ROOT="$HOME/.ohos-go-build/ohos-go-1.27.3"
+test -x "$OHOS_GO_ROOT/bin/go"
+node scripts/verify-engine-inputs.cjs
 ```
 
-## Build
+Set `OHOS_GO_ROOT` to your actual prepared compiler checkout. If unset, the shell tries the internal-disk location above, then `third_party/ohos-go-1.27.3`. The patched dependency belongs in `third_party/tailscale-1.104.5-dns-custom`.
+
+The [input verifier](../scripts/verify-engine-inputs.cjs) checks Git tree IDs, changed files, source hashes and compiler version. The Windows binary checks are specific to Windows. If the verifier reports `Changed engine input`, review [the manifest line endings](development.md#check-line-endings-before-preparing-the-engine) in a clean checkout. Preserve the lock and local changes. The included shell scripts do not bootstrap the Go port or replay the application patch set.
+
+## Configure and build
+
+Create the ignored local profile only when it is missing.
 
 ```bash
-cp build-profile.example.json5 build-profile.json5
-# Configure the installed SDK and run ohpm install --all in the project root.
-./scripts/build.sh            # default product, buildMode=debug, debuggable=true
+if [ ! -e build-profile.json5 ]; then
+  cp build-profile.example.json5 build-profile.json5
+fi
 ```
 
-For a signed Debug HAP, configure local debug signing in DevEco
-(File > Project Structure > Signing Configs) and re-run the script; the
-artifact lands in `entry/build/default/outputs/default/`.
+Open the checkout in DevEco Studio, configure your own local Debug signing if you need an installable HAP, and sync dependencies. Save any previous Release output you need elsewhere before starting. The Debug entry removes generated Release output directories.
 
-This macOS entry rejects `release` and unknown products before starting a build.
-Production Release continues to use the verified Windows entry
-`scripts/build.ps1 -Product release`, after release-review and changelog
-confirmation. Do not use debug signing for a Release package.
+```bash
+./scripts/build.sh
+```
 
-## Gotchas
+Check `entry/build/default/outputs/default/` for the HAP. The Go build also copies `libtailscale_go.so` and the matching header into `entry/libs/arm64-v8a/`. Device installation, loading and traffic checks remain separate.
 
-- **Keep the toolchain and Go caches off network/exFAT-style volumes.** Self-hosting
-  (`make.bash`) writes binaries and immediately mmaps them for execution; on
-  volumes that don't serve freshly written executables reliably this fails with
-  `signal: bus error`. `scripts/build-go.sh` therefore prefers
-  `~/.ohos-go-build/ohos-go` as GOROOT and keeps `GOCACHE`/`GOMODCACHE`/`GOPATH`
-  on the internal disk. The final `.so` and generated `.h` are copied back to
-  the project directory.
-- Set `OHOS_GO_ROOT` to select an explicit toolchain Git checkout. Both the `.so`
-  and generated `.h` are copied into the project. Patches may update the selected
-  source checkouts; partial or conflicting patches stop the build.
-- Module downloads use `GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct`
-  by default; override `GOPROXY` if you have another preferred proxy.
+## If the build stops
+
+| Symptom | Check |
+| --- | --- |
+| Missing Hvigor or native SDK | Confirm the DevEco application path, wrapper and complete SDK. Verify API 26 and SDK release type |
+| Toolchain or dependency mismatch | Check the source trees and hashes against the lock. Earlier Go 1.24 and Tailscale 1.86.5 instructions apply to historical commits |
+| `signal: bus error` during toolchain work | Use a local filesystem that reliably supports executable memory mappings. The script keeps Go caches under `$HOME/.ohos-go-build` |
+| Module downloads fail | Check your network and `GOPROXY`. The script respects an existing value |
+
+Host-side shell fixtures live in [test-macos-build.mjs](../scripts/test-macos-build.mjs). They use temporary inputs to exercise command selection and failure handling. A fixture result alone cannot verify the native SDK, signature or device behavior.

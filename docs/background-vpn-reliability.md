@@ -1,5 +1,7 @@
 # Background VPN reliability
 
+> Historical device investigation. The observations below apply to the recorded setup. For MeshArc 2.3.0, see [background troubleshooting](troubleshooting.md#files-windows-and-background-use) and [device test scope](../STATUS.md).
+
 ## Milestone 1 — continuous task lifetime and screen-off verification
 
 Scope: fix the existing UIAbility continuous task that protects the VPN starter

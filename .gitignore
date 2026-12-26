@@ -25,10 +25,13 @@ AGENTS.md
 *.app
 /artifacts/
 
-# Release signing secrets (public .cer certificates may be tracked)
-certs/release/*.p12
-certs/release/*.pfx
-certs/release/*.jks
-certs/release/*.keystore
-certs/release/*.key
-certs/release/*.p7b
+# Local project notes and signing material
+/mesh-refactor/
+/certs/
+*.cer
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.key
+*.p7b

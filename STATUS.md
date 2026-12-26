@@ -1,4 +1,33 @@
-# Status
+# MeshArc compatibility and test scope
+
+[Release 2.3.0](https://github.com/flypigJ/MeshArc/releases/tag/v2.3.0) · [Install](docs/getting-started.md) · [中文安装说明](docs/getting-started.zh-CN.md) · [All guides](docs/README.md)
+
+## Release and source
+
+| Item | Scope |
+| --- | --- |
+| User documentation | [`v2.3.0`](https://github.com/flypigJ/MeshArc/tree/v2.3.0), [build `200000022`](https://github.com/flypigJ/MeshArc/blob/v2.3.0/AppScope/app.json5). The [default branch manifest](AppScope/app.json5) is independent |
+| Distribution | AppGallery availability depends on the store listing. [GitHub assets](docs/getting-started.md#install) are unsigned |
+| Target | [API 26.0.0](https://github.com/flypigJ/MeshArc/blob/v2.3.0/build-profile.example.json5), arm64. The [module](https://github.com/flypigJ/MeshArc/blob/v2.3.0/entry/src/main/module.json5) declares phone, tablet and 2in1 |
+| Networking | [Tailscale 1.104.5 and OpenHarmony Go 1.27.3](https://github.com/flypigJ/MeshArc/blob/v2.3.0/native/engine-lock.json), with an application-specific 46-export bridge |
+| Library integration | The [standalone core](https://github.com/flypigJ/tailscale-ohos-core) has a separate 41-export interface and its own [validation record](https://github.com/flypigJ/tailscale-ohos-core/blob/main/docs/validation.md) |
+
+## What to verify on your device
+
+- **Sign-in**. Confirm the server, complete authorization and check the active account. Debug preview checks the screen states without exercising real authentication.
+- **Network**. Test an authorized peer by IP, name and application port. Test routing through a selected exit node or subnet separately. A relay can be a working path.
+- **Background**. Repeat the service request after screen-off, a network change and a long idle period. Reopen MeshArc after a device restart and reconnect manually.
+- **Files**. Verify the destination copy and its contents. Test interruption, cancellation and larger files under your actual network conditions.
+- **HarmonyOS PC**. Check layout, keyboard input, window resizing, minimize and restore, and connection state. The target declaration and phone checks do not establish full PC coverage.
+
+See [troubleshooting](docs/troubleshooting.md) before submitting [a report](CONTRIBUTING.md#report-a-problem). For design review, use the [device checklist](docs/harmonyos-ui-design-system.md).
+
+## Historical engineering notes
+
+The August 2026 entries below record the state at each test date. References to earlier SDKs, pending work and device observations apply only to those revisions.
+
+<details>
+<summary>Show the August 2026 log</summary>
 
 ## 2026-08-11 - Files immersive title-bar actions and toolbar spacing
 
@@ -141,3 +170,5 @@
 - Removed the Release-sensitive custom `startAbilityByType` callback wrapper from the login path.
 - Verification: `scripts/build.ps1` completed successfully and produced the signed default HAP.
 - Host-side Go tests cannot run the HarmonyOS-specific `unix` implementation; `vpnroute` tests pass and the OpenHarmony cross-build succeeds.
+
+</details>

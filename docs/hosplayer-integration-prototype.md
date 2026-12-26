@@ -1,8 +1,10 @@
 # MeshArc × HosPlayer 联动协议
 
-## 当前状态
+[用户操作](feature-setup.zh-CN.md) · [开发说明](development.md) · [启动代码](https://github.com/flypigJ/MeshArc/blob/v2.3.0/entry/src/main/ets/services/HosPlayerLauncher.ets)
 
-HosPlayer 已提供服务器导入 Deep Link。MeshArc 在用户从设备卡片选择已识别的媒体服务后，生成导入链接并通过 `UIAbilityContext.openLink()` 拉起 HosPlayer。
+## 调用流程
+
+在 MeshArc 2.3.0 中，用户从设备详情选择已识别的媒体服务并选用 HosPlayer。MeshArc 生成服务器导入 URI，构造隐式 Want，再在主线程通过 [UIAbilityContext.startAbility](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/js-apis-inner-application-uiabilitycontext) 交由系统处理。接收端需要支持此导入协议。
 
 MeshArc 只交接媒体服务器的类型、地址和显示名称。用户名、密码、Access Token 以及其他登录凭据仍由 HosPlayer 自行获取和保存。
 
@@ -25,27 +27,31 @@ hosplayer://server/import
 
 URI 禁止携带用户名、密码、Access Token、URL fragment 或其他凭据。服务器地址必须使用 HTTP/HTTPS、长度不超过 2048 个字符，并且不能包含 userinfo。
 
-调用端使用：
+显示名称去除空白后不能为空，长度上限为 96。传入的地址需来自已识别的服务，不要把账号密钥或会话参数拼接到地址中。
 
 ```ets
-await context.openLink(uri, { appLinkingOnly: false });
+const want: Want = {
+  action: 'ohos.want.action.viewData',
+  uri: this.buildUri(request)
+}
+await this.context.startAbility(want)
 ```
 
-`appLinkingOnly: false` 允许系统按 Deep Linking 规则解析 `hosplayer` 自定义 scheme，不绑定 HosPlayer 的 bundleName 或 Ability 名称。
+这里使用 Stage 模型的本机调用。Want 只设置动作和 URI，系统负责解析可处理该协议的应用。调用返回后仍需在播放器中完成登录，验证服务器能否打开。
 
 ## 服务探测
 
-探测只在用户点击设备卡片中的“检测影音服务”或刷新服务时执行，不做后台全网扫描。当前检查：
+[服务探测](https://github.com/flypigJ/MeshArc/blob/v2.3.0/entry/src/main/ets/services/MediaServiceProbeService.ets)按目标设备维护结果缓存。默认端口和响应判断见 [Go 桥接层](https://github.com/flypigJ/MeshArc/blob/v2.3.0/native/go_bridge/backend.go)。
 
 - `8096/tcp`：`/System/Info/Public` 与 `/emby/System/Info/Public`
-- `8920/tcp`：相同的 HTTPS 端点，允许媒体服务器常见的自签名证书
+- `8920/tcp`：相同的 HTTPS 端点，此处仅用于发现服务，后续登录前需核实目标服务器
 - `32400/tcp`：Plex `/identity`
 
 端口开放不会被视为发现成功。Jellyfin 和 Emby 必须返回包含明确 `ProductName` 的公共系统信息；Plex 必须返回带 `machineIdentifier` 和 `version` 的 `MediaContainer`。探测通过 Tailscale 内置 netstack 发起，结果会缓存，且每个设备只保留同类服务的一个首选地址。
 
 ## 无服务器验证
 
-1. 在“设置 > 关于”连续点击应用版本 5 次进入工程模式。
+1. 在“设置 → 关于与帮助”连续点击应用版本 5 次进入工程模式。
 2. 展开“工程诊断”。
 3. 点击“运行媒体服务离线自检”。
 4. 预期结果：
