@@ -95,6 +95,42 @@ function Assert-HardenedArm64SharedObject {
   }
 }
 
+# assembleApp rewrites pack.info with project-level JSON formatting and may
+# move it to the end of the ZIP. Compare its data and every other file's bytes.
+function Get-HapEntryValue($Entry) {
+  $stream = $Entry.Open()
+  try {
+    if ($Entry.FullName -ceq 'pack.info') {
+      $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+      try {
+        return ($reader.ReadToEnd() | ConvertFrom-Json | ConvertTo-Json -Depth 50 -Compress)
+      } finally { $reader.Dispose() }
+    }
+    return (Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash
+  } finally { $stream.Dispose() }
+}
+
+function Assert-UnsignedHapContents($Standalone, $Embedded, $PackInfo) {
+  if ($Standalone.Entries.Count -ne $Embedded.Entries.Count) {
+    throw 'The embedded HAP file count differs from the standalone HAP.'
+  }
+  $expected = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  foreach ($entry in $Standalone.Entries) {
+    $expected.Add($entry.FullName, (Get-HapEntryValue $entry))
+  }
+  if (-not $expected.ContainsKey('pack.info') -or
+      $expected['pack.info'] -cne ($PackInfo | ConvertTo-Json -Depth 50 -Compress)) {
+    throw 'The standalone HAP and APP pack.info metadata differ.'
+  }
+  foreach ($entry in $Embedded.Entries) {
+    if (-not $expected.ContainsKey($entry.FullName) -or
+        $expected[$entry.FullName] -cne (Get-HapEntryValue $entry)) {
+      throw "The embedded HAP differs from the standalone HAP at $($entry.FullName)."
+    }
+    [void]$expected.Remove($entry.FullName)
+  }
+}
+
 Assert-HardenedArm64SharedObject -BinaryPath $goLibrary -Label 'The Go library'
 
 $dynamic = (& $readelf -d -W $goLibrary) -join "`n"
@@ -188,11 +224,14 @@ if ($Product -eq 'release') {
       if ($entries.Count -ne 1) { throw 'Expected one embedded entry HAP.' }
       $content = $entries[0].Open()
       try {
-        $embeddedHash = (Get-FileHash -Algorithm SHA256 -InputStream $content).Hash
+        $embedded = [IO.Compression.ZipArchive]::new($content, [IO.Compression.ZipArchiveMode]::Read)
+        try {
+          $standalone = [IO.Compression.ZipFile]::OpenRead($hap.FullName)
+          try {
+            Assert-UnsignedHapContents $standalone $embedded $packInfo
+          } finally { $standalone.Dispose() }
+        } finally { $embedded.Dispose() }
       } finally { $content.Dispose() }
-      if ($embeddedHash -ne (Get-FileHash -Algorithm SHA256 -LiteralPath $hap.FullName).Hash) {
-        throw 'The embedded HAP differs from the standalone unsigned HAP.'
-      }
     } finally { $archive.Dispose() }
   }
   Write-Host "Verified $kind release APP ($($packInfo.summary.app.version.name) / $($packInfo.summary.app.version.code)): $($app.FullName)"
