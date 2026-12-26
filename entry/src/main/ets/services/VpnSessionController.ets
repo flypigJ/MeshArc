@@ -320,6 +320,7 @@ export class VpnSessionController {
   cachedVpnConnectConfig: string = '';
   cachedVpnConnectConfigAtMs: number = 0;
   healthPollTimer: number = -1;
+  private healthPollEpoch: number = 0;
   loginPollTimer: number = -1;
   refreshInFlight: boolean = false;
   backendRestartPromise: Promise<void> | undefined = undefined;
@@ -1363,10 +1364,12 @@ export class VpnSessionController {
   }
 
   scheduleHealthPoll(generation: number): void {
+    // Minimize/restore can happen within one Ability lifecycle while a read is pending.
+    const epoch: number = this.healthPollEpoch;
     this.healthPollTimer = setTimeout(() => {
-      if (generation !== this.host.getLifecycleGeneration()) {
-        return;
-      }
+      if (epoch !== this.healthPollEpoch || generation !== this.host.getLifecycleGeneration()) return;
+      this.healthPollTimer = -1;
+      if (!this.needsHealthPolling()) return;
       const vpnIsLive: boolean = this.refreshVpnProbeStatus();
       if (!vpnIsLive && this.vpnAutoRecoveryCommandId > 0 &&
         this.vpnCommandStateMachine.isActive(this.vpnAutoRecoveryCommandId) &&
@@ -1380,14 +1383,21 @@ export class VpnSessionController {
       }
       const refresh: Promise<void> = vpnIsLive ? Promise.resolve() : this.refreshOrRecoverBackend(generation);
       refresh.finally(() => {
-        if (generation === this.host.getLifecycleGeneration()) {
+        if (epoch === this.healthPollEpoch && generation === this.host.getLifecycleGeneration() &&
+          this.needsHealthPolling()) {
           this.scheduleHealthPoll(generation);
         }
       });
     }, this.host.shouldPollHealthFast() ? 120 : 1000);
   }
 
+  private needsHealthPolling(): boolean {
+    return this.isAppInForeground() || this.host.isConnectInProgress() ||
+      this.host.isDisconnectInProgress() || this.host.isTaildropReceiveInProgress();
+  }
+
   stopHealthPolling(): void {
+    this.healthPollEpoch++;
     if (this.healthPollTimer >= 0) {
       clearTimeout(this.healthPollTimer);
       this.healthPollTimer = -1;

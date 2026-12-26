@@ -259,6 +259,46 @@ function startupFixture(options = {}) {
   return { ...f, clock, pending };
 }
 
+test('a health read finishing after minimize cannot restart polling or duplicate the restored timer', async () => {
+  for (const restore of [false, true]) {
+    const f = startupFixture();
+    const read = deferred();
+    f.ctrl.refreshVpnProbeStatus = () => false;
+    f.ctrl.refreshOrRecoverBackend = () => read.promise;
+    f.ctrl.startHealthPolling();
+    await f.clock.fire(ms => ms === 1000);
+    f.state.appInForeground = false;
+    f.ctrl.stopHealthPolling();
+    if (restore) {
+      f.state.appInForeground = true;
+      f.ctrl.startHealthPolling();
+    }
+    read.resolve();
+    await flush();
+    assert.equal(f.pending.size, restore ? 1 : 0);
+    f.ctrl.stopHealthPolling();
+    assert.equal(f.pending.size, 0);
+  }
+});
+
+test('a hidden window polls through an active VPN transition and stops once it settles', async () => {
+  for (const field of ['connectInProgress', 'disconnectInProgress']) {
+    const f = startupFixture();
+    f.state[field] = true;
+    f.ctrl.refreshVpnProbeStatus = () => true;
+    f.ctrl.startHealthPolling();
+    f.state.appInForeground = false;
+    await f.clock.fire(ms => ms === 1000);
+    assert.equal(f.pending.size, 1);
+    f.state[field] = false;
+    await f.clock.fire(ms => ms === 1000);
+    assert.equal(f.pending.size, 0);
+    f.state.appInForeground = true;
+    f.ctrl.startHealthPolling();
+    assert.equal(f.pending.size, 1);
+  }
+});
+
 test('cold start has one bounded recovery even if a snapshot hangs, and ignores its late sign-out', async () => {
   const f = startupFixture({ hasAuthenticatedSession: true });
   const stalled = deferred();
