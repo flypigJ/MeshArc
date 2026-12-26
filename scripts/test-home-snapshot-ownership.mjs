@@ -39,7 +39,7 @@ function fixture() {
   const state = {
     controlServerConfirmed: true, lifecycleGeneration: 1, connectInProgress: false,
     disconnectInProgress: false, connected: false,
-    hasAuthenticatedSession: true, backendStatus: 'state=Running', peers: ['retained-peer'],
+    hasAuthenticatedSession: true, backendStatus: 'state=Running', peers: [{ key: 'retained-peer', online: true }],
     exitNodes: ['exit'], authKeyStatus: ''
   };
   const host = {
@@ -102,13 +102,9 @@ function fixture() {
     homeReadOnlyRequestGuard: { begin: () => generation, isCurrent: n => n === generation, invalidate: () => generation++ },
     homeReadOnlyGateway: { readBackendSnapshot: () => { reads++; return pending; } }
   });
-  c.isConnecting = () => state.connectInProgress;
-  c.isConnected = () => state.connected;
-  c.applyPeers = peers => { state.peers = peers; };
   c.applyAccountSummary = () => {};
   c.clearCachedPeerDirectory = () => {};
   c.completeSecureLoginAfterAuthentication = () => {};
-  c.needsLogin = () => state.backendStatus.includes('NeedsLogin');
   for (const key of Object.keys(state)) {
     Object.defineProperty(c, key, {
       get: () => state[key],
@@ -151,6 +147,16 @@ test('current signed-out UI engine still clears old account devices', async () =
   const f = fixture(); const task = f.c.refreshBackendStatus();
   f.resolve(empty('state=NeedsLogin')); await task;
   assert.equal(f.c.peers.length, 0); assert.equal(f.c.hasAuthenticatedSession, false);
+  assert.equal(f.c.exitNodes.length, 0);
+  assert.equal(f.c.backendStatus, 'state=NeedsLogin');
+});
+test('a failed current read offers retry without treating an existing account as signed out', async () => {
+  const f = fixture(); const task = f.c.refreshBackendStatus();
+  f.resolve(empty('FAILED | backend unavailable')); await task;
+  assert.equal(f.c.canRetryBackendStartup(), true);
+  assert.equal(f.c.hasAuthenticatedSession, true);
+  assert.equal(f.c.peers[0].key, 'retained-peer');
+  assert.equal(f.c.exitNodes.length, 1);
 });
 test('a current empty authenticated directory is accepted', async () => {
   const f = fixture(); const task = f.c.refreshBackendStatus();

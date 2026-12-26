@@ -287,8 +287,12 @@ test('manual discovery accepts the first negative result and clears automatic fa
 
 test('non-Sunshine devices retain their prior result without starting a Sunshine probe', async () => {
   const f = fixture(); f.state.isSunshineCandidate = () => false;
-  f.state.refreshPeerServices(peer); assert.deepEqual(f.calls.map(call => call.kind), ['media', 'path']);
-  await f.settle(f.calls); assert.equal(f.state.streamingState(peer.key).sunshine.state, 'unknown');
+  f.state.refreshPeerServices(peer);
+  assert.deepEqual(f.calls.map(call => call.kind).sort(), ['media', 'path']);
+  await f.settle(f.calls);
+  assert.equal(f.state.streamingState(peer.key).sunshine.state, 'unknown');
+  assert.equal(f.state.streamingState(peer.key).path.type, 'direct');
+  assert.equal(f.state.mediaState(peer.key).result.services[0].type, 'result');
 });
 
 test('different peers retain independent owners and in-flight markers', async () => {
