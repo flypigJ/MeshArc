@@ -34,4 +34,4 @@ Check your diff before submitting. Exclude unrelated changes, generated build ou
 
 ## License
 
-MeshArc uses the [BSD 3-Clause License](LICENSE). Preserve existing copyright notices and third-party license terms when contributing.
+Original material solely owned by flypigJ is licensed under [MITNC-1.0](LICENSE). Other contributors’ existing [BSD-3-Clause](LICENSE-BSD-3-Clause) grants remain in effect. Preserve existing copyright notices and third-party license terms when contributing.

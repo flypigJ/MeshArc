@@ -1,6 +1,6 @@
 # Third-party notices
 
-MeshArc's original code is licensed under the [BSD 3-Clause License](LICENSE). This license does not replace the licenses or copyright notices of third-party components, including code adapted from upstream projects.
+Original material solely owned by flypigJ is licensed under [MITNC-1.0](LICENSE). Other contributors’ existing [BSD-3-Clause](LICENSE-BSD-3-Clause) grants remain in effect. This license does not replace the licenses or copyright notices of third-party components, including code adapted from upstream projects.
 
 ## Tailscale
 
